@@ -1,5 +1,36 @@
 # Changelog
 
+## [3.0.0](https://github.com/icoretech/mattermost-timeline/compare/v2.2.3...v3.0.0) (2026-12-04)
+
+
+### Features
+
+* open Timeline on entry to admin-selected channels ([843607f](https://github.com/icoretech/mattermost-timeline/commit/843607f38c70eb5d77cb633afbbf47acc21e19d9))
+
+
+### Bug Fixes
+
+* handle disconnected Mattermost HTTP response streams ([2f7bd8d](https://github.com/icoretech/mattermost-timeline/commit/2f7bd8dc333d829af476c0de7ea2618e9a3e9cd3))
+
+
+### Dependencies
+
+* update cross-spawn to 7.1.2 in the lint toolchain ([9846fa0](https://github.com/icoretech/mattermost-timeline/commit/9846fa0b372b50e9eedae8834a7c81a734f12211))
+* update dependency @biomejs/biome to v2.6.10 ([#308](https://github.com/icoretech/mattermost-timeline/issues/308)) ([4771352](https://github.com/icoretech/mattermost-timeline/commit/4771352d4c45fa9aaec544cc95fbe125548f1e06))
+* update dependency lucide-react to v1.83.0 ([#299](https://github.com/icoretech/mattermost-timeline/issues/299)) ([1291b09](https://github.com/icoretech/mattermost-timeline/commit/1291b0954e31c1bf7d4e976eac3f544a98abc87e))
+* update dependency lucide-react to v1.84.0 ([#301](https://github.com/icoretech/mattermost-timeline/issues/301)) ([e7082ac](https://github.com/icoretech/mattermost-timeline/commit/e7082ac51056122c83a16371c857d6632b8fd17e))
+* update dependency lucide-react to v1.85.0 ([#303](https://github.com/icoretech/mattermost-timeline/issues/303)) ([9983eac](https://github.com/icoretech/mattermost-timeline/commit/9983eacf06fba3b33954e077000b49121f2cbc14))
+* update dependency lucide-react to v1.86.0 ([#306](https://github.com/icoretech/mattermost-timeline/issues/306)) ([82f1220](https://github.com/icoretech/mattermost-timeline/commit/82f122089736a45a540572366c719c4a2dff6203))
+* update dependency lucide-react to v1.87.0 ([#307](https://github.com/icoretech/mattermost-timeline/issues/307)) ([d33fdee](https://github.com/icoretech/mattermost-timeline/commit/d33fdee5af6e251904217a0feff70444b0f455ff))
+* update dependency node to v26.14.0 ([#302](https://github.com/icoretech/mattermost-timeline/issues/302)) ([7b4c83e](https://github.com/icoretech/mattermost-timeline/commit/7b4c83e5db0b5ecd11041247d4ea96898b387db9))
+* update dependency react-intl to v12.2.3 ([#304](https://github.com/icoretech/mattermost-timeline/issues/304)) ([d227575](https://github.com/icoretech/mattermost-timeline/commit/d227575add08ca36532658d3a86eec336e987020))
+* update vite-ecosystem ([#305](https://github.com/icoretech/mattermost-timeline/issues/305)) ([b2c017b](https://github.com/icoretech/mattermost-timeline/commit/b2c017b26ade910e4865cf4df314db0b64195896))
+
+
+### Miscellaneous Chores
+
+* release 3.0.0 ([8a46a17](https://github.com/icoretech/mattermost-timeline/commit/8a46a173785e27aeb66a7e061af0f88af8a9b51a))
+
 ## [2.2.3](https://github.com/icoretech/mattermost-timeline/compare/v2.2.2...v2.2.3) (2026-11-27)
 
 
