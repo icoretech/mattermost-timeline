@@ -83,6 +83,13 @@
                 "default": "oldest_first"
             },
             {
+                "key": "AutoOpenChannels",
+                "display_name": "Open Timeline on channel entry",
+                "type": "custom",
+                "help_text": "",
+                "default": []
+            },
+            {
                 "key": "EnableReactions",
                 "display_name": "Enable Reactions",
                 "type": "custom",

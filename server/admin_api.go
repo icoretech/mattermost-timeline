@@ -173,6 +173,7 @@ func prepareWebhookTokenUpdate(incoming []webhookTokenConfig, existing []webhook
 
 func pluginConfigMap(config *configuration) map[string]interface{} {
 	return map[string]interface{}{
+		"autoopenchannels":      config.AutoOpenChannels,
 		"webhooksecret":         config.WebhookSecret,
 		"webhooktokens":         config.WebhookTokens,
 		"requiresignedwebhooks": config.RequireSignedWebhooks,

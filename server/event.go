@@ -113,6 +113,7 @@ type WebhookPayload struct {
 
 // EventsResponse is returned by the GET /api/v1/events endpoint.
 type EventsResponse struct {
+	AutoOpen        bool          `json:"auto_open,omitempty"`
 	Events          []ClientEvent `json:"events"`
 	UnreadEvents    []ClientEvent `json:"unread_events"`
 	Total           int           `json:"total"`

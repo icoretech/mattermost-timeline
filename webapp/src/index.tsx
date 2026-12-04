@@ -12,6 +12,7 @@ import {
   setCurrentUserId,
   setViewContext,
 } from "./actions";
+import { watchChannelEntry } from "./channel_entry";
 import { registerLocalizedAdminSettings } from "./components/admin_settings_registration";
 import Icon from "./components/icon";
 import RHSView from "./components/rhs_view";
@@ -76,6 +77,12 @@ function isMarkPopoutContextReadPayload(
 }
 
 export default class Plugin {
+  private stopWatching?: () => void;
+
+  public uninitialize() {
+    this.stopWatching?.();
+  }
+
   public initialize(registry: PluginRegistry, store: Store<GlobalState>) {
     registry.registerTranslations(getTranslations);
     registry.registerReducer(reducer as Reducer);
@@ -147,14 +154,17 @@ export default class Plugin {
       }
     }
 
-    const { toggleRHSPlugin } = registry.registerRightHandSidebarComponent(
+    const sidebar = registry.registerRightHandSidebarComponent(
       RHSView,
       <TimelineTitle />,
     );
 
+    if (!window.WebappUtils?.popouts?.isPopoutWindow()) {
+      this.stopWatching = watchChannelEntry(store, sidebar);
+    }
     registry.registerChannelHeaderButtonAction(
       Icon,
-      () => store.dispatch(toggleRHSPlugin),
+      () => store.dispatch(sidebar.toggleRHSPlugin),
       <FormattedMessage {...messageDescriptor("chrome.title")} />,
       <FormattedMessage {...messageDescriptor("chrome.toggle")} />,
     );

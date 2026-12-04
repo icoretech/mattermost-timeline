@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -698,6 +699,7 @@ func (p *Plugin) handleGetEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := EventsResponse{
+		AutoOpen:        channelID != "" && slices.Contains(config.AutoOpenChannels, channelID),
 		Events:          clientEventsFrom(events, userID),
 		UnreadEvents:    clientEventsFrom(unreadEvents, userID),
 		Total:           total,

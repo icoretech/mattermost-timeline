@@ -112,6 +112,16 @@ const manifest = JSON.parse(
                 "secret": false
             },
             {
+                "key": "AutoOpenChannels",
+                "display_name": "Open Timeline on channel entry",
+                "type": "custom",
+                "help_text": "",
+                "placeholder": "",
+                "default": [],
+                "hosting": "",
+                "secret": false
+            },
+            {
                 "key": "EnableReactions",
                 "display_name": "Enable Reactions",
                 "type": "custom",

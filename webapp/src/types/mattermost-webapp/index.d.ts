@@ -1331,7 +1331,9 @@ export interface PluginRegistry {
 
 declare global {
   interface Window {
+    basename?: string;
     WebappUtils?: {
+      browserHistory?: { listen: (callback: () => void) => () => void };
       popouts?: {
         isPopoutWindow: () => boolean;
         onMessageFromParent: (

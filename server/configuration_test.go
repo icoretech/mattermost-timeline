@@ -10,9 +10,9 @@ import (
 )
 
 func TestPluginConfigMapUsesCanonicalKeys(t *testing.T) {
-	config := &configuration{WebhookSecret: "sample-secret", WebhookTokens: "[]", MaxEventsStored: "501", TimelineOrder: "newest_first", EnableReactions: false}
+	config := &configuration{AutoOpenChannels: []string{"channel-1"}, WebhookSecret: "sample-secret", WebhookTokens: "[]", MaxEventsStored: "501", TimelineOrder: "newest_first", EnableReactions: false}
 	require.Equal(t, map[string]interface{}{
-		"webhooksecret": "sample-secret", "webhooktokens": "[]", "requiresignedwebhooks": false,
+		"autoopenchannels": []string{"channel-1"}, "webhooksecret": "sample-secret", "webhooktokens": "[]", "requiresignedwebhooks": false,
 		"webhooktools": "", "maxeventsstored": "501", "maxeventsdisplayed": "", "timelineorder": "newest_first", "enablereactions": false,
 	}, pluginConfigMap(config))
 }
@@ -120,7 +120,7 @@ func TestOnConfigurationChangeDefaults(t *testing.T) {
 	p.API = api
 	api.On("GetUnsanitizedConfig").Return(&model.Config{})
 	require.NoError(t, p.OnConfigurationChange())
-	require.Equal(t, &configuration{WebhookTokens: "[]", MaxEventsStored: "500", MaxEventsDisplayed: "100", TimelineOrder: "oldest_first", EnableReactions: true}, p.getConfiguration())
+	require.Equal(t, &configuration{AutoOpenChannels: []string{}, WebhookTokens: "[]", MaxEventsStored: "500", MaxEventsDisplayed: "100", TimelineOrder: "oldest_first", EnableReactions: true}, p.getConfiguration())
 }
 
 func TestOnConfigurationChangeKeyCompatibility(t *testing.T) {

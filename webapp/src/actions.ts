@@ -180,6 +180,7 @@ type FetchEventsOptions = {
 };
 
 type EventsResponse = {
+  auto_open?: boolean;
   events: EventEntry[];
   unread_events?: EventEntry[];
   total: number;
@@ -335,7 +336,7 @@ function buildEventsURL(
     params.set("active", String(filters.active));
   if (filters.unread !== undefined)
     params.set("unread", String(filters.unread));
-  return `/plugins/${manifest.id}/api/v1/events?${params.toString()}`;
+  return `${window.basename || ""}/plugins/${manifest.id}/api/v1/events?${params.toString()}`;
 }
 
 export function fetchEvents(
@@ -476,18 +477,16 @@ export function markEventsRead(
 export function refreshUnreadEvents(
   teamId: string,
   channelId = "",
-): EventFeedThunk {
+  signal?: AbortSignal,
+) {
   return async (dispatch: EventFeedDispatch) => {
     if (!teamId) {
-      return;
+      return false;
     }
 
     try {
-      let url = `/plugins/${manifest.id}/api/v1/events?team_id=${encodeURIComponent(teamId)}&offset=0&limit=50`;
-      if (channelId) {
-        url += `&channel_id=${encodeURIComponent(channelId)}`;
-      }
-      const response = await fetch(url, {
+      const response = await fetch(buildEventsURL(teamId, 0, 50, channelId), {
+        signal,
         headers: { "X-Requested-With": "XMLHttpRequest" },
       });
       if (!response.ok) {
@@ -497,6 +496,7 @@ export function refreshUnreadEvents(
       if (!isEventsResponse(data)) {
         throw new Error("Invalid events response");
       }
+      if (signal?.aborted) return false;
       dispatch({
         type: RECEIVED_CONTEXT_UNREAD_EVENTS,
         teamId,
@@ -504,8 +504,11 @@ export function refreshUnreadEvents(
         visibleEventIds: data.events.map((event) => event.id),
         unreadEventIds: (data.unread_events || []).map((event) => event.id),
       });
+      return data.auto_open === true;
     } catch (error) {
-      console.error("Event Feed: failed to refresh unread events", error);
+      if (!signal?.aborted)
+        console.error("Event Feed: failed to refresh unread events", error);
+      return false;
     }
   };
 }

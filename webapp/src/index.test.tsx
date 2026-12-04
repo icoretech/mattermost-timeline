@@ -81,6 +81,7 @@ describe("plugin entrypoint", () => {
     };
 
     const store = {
+      subscribe: vi.fn(() => () => {}),
       dispatch,
       getState: () => ({
         entities: {
@@ -229,6 +230,7 @@ describe("plugin entrypoint", () => {
       initialize: (registry: unknown, store: unknown) => void;
     };
     const store = {
+      subscribe: vi.fn(() => () => {}),
       dispatch,
       getState: () => ({
         entities: {
@@ -301,6 +303,7 @@ describe("plugin entrypoint", () => {
       initialize: (registry: unknown, store: unknown) => void;
     };
     const store = {
+      subscribe: vi.fn(() => () => {}),
       dispatch,
       getState: () => ({
         entities: {

@@ -404,6 +404,7 @@ Configure the plugin from **System Console → Plugins → Mattermost Timeline**
 | Maximum Events Stored    | `500`        | How many events are persisted per team before older entries are pruned |
 | Maximum Events Displayed | `100`        | Maximum events loaded per request; older events remain available through pagination |
 | Timeline Order           | Oldest first | Whether newest events appear at the bottom or top                      |
+| Open Timeline on channel entry | No channels | Select channels by name in the System Console. On entry, Timeline opens if the sidebar is free. Closing it keeps it closed until you enter the channel again. |
 | Enable Reactions         | `true`       | Whether users can react to timeline events                             |
 
 The admin test creates an event directly. It checks timeline delivery but does not verify a webhook token or signature; use the signed webhook recipe above to test authentication.

@@ -1022,6 +1022,7 @@ func TestHandleGetEvents_WithPagination(t *testing.T) {
 func TestHandleGetEvents_ReturnsUnreadEventsAfterBaselineExists(t *testing.T) {
 	api := &plugintest.API{}
 	cfg := &configuration{
+		AutoOpenChannels:   []string{"channel-1"},
 		MaxEventsStored:    "100",
 		MaxEventsDisplayed: "50",
 	}
@@ -1059,6 +1060,7 @@ func TestHandleGetEvents_ReturnsUnreadEventsAfterBaselineExists(t *testing.T) {
 	var resp EventsResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Len(t, resp.Events, 2)
+	require.True(t, resp.AutoOpen)
 	require.Len(t, resp.UnreadEvents, 1)
 	assert.Equal(t, "evt-channel", resp.UnreadEvents[0].ID)
 	api.AssertExpectations(t)

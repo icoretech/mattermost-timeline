@@ -24,6 +24,7 @@ it("keeps server configuration defaults and secret flags in the custom manifest 
     { key: "MaxEventsStored", type: "custom", value: "500" },
     { key: "MaxEventsDisplayed", type: "custom", value: "100" },
     { key: "TimelineOrder", type: "custom", value: "oldest_first" },
+    { key: "AutoOpenChannels", type: "custom", value: [] },
     { key: "EnableReactions", type: "custom", value: true },
   ]);
   expect(
@@ -33,12 +34,13 @@ it("keeps server configuration defaults and secret flags in the custom manifest 
   ).toEqual(["WebhookTokens", "WebhookSecret"]);
 });
 
-it("registers project links and all eight localized settings with component-owned titles", () => {
+it("registers project links and localized settings with component-owned titles", () => {
   const registerAdminConsoleCustomSetting = vi.fn();
   registerLocalizedAdminSettings({ registerAdminConsoleCustomSetting });
   expect(
     registerAdminConsoleCustomSetting.mock.calls.map(([key]) => key).sort(),
   ).toEqual([
+    "AutoOpenChannels",
     "EnableReactions",
     "MaxEventsDisplayed",
     "MaxEventsStored",
