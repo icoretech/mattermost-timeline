@@ -20,6 +20,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type disconnectedWriter struct{ http.ResponseWriter }
+
+func (disconnectedWriter) Header() http.Header { return nil }
+
+func TestServeHTTPWithDisconnectedResponseStream(t *testing.T) {
+	p := newTestPlugin(t, &plugintest.API{}, &configuration{})
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(nil, disconnectedWriter{rec}, httptest.NewRequest(http.MethodGet, "/api/v1/events", nil))
+	require.Empty(t, rec.Body.String())
+}
+
 // newTestPlugin creates a Plugin wired up with a mock API and the given configuration.
 func newTestPlugin(t *testing.T, api *plugintest.API, cfg *configuration) *Plugin {
 	t.Helper()

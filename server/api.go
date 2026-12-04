@@ -39,6 +39,12 @@ func (p *Plugin) initRouter() *mux.Router {
 }
 
 func (p *Plugin) ServeHTTP(c *plugin.Context, w http.ResponseWriter, r *http.Request) {
+	// Mattermost fetches and caches these headers over RPC. If the browser
+	// disconnected before the first fetch, Header returns nil. Fetch while
+	// the stream is live so later header writes cannot panic on disconnect.
+	if w.Header() == nil {
+		return
+	}
 	p.router.ServeHTTP(w, r)
 }
 
