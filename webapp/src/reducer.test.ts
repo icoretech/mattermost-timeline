@@ -2,7 +2,6 @@ import type { EventFeedAction } from "./actions";
 import {
   CLEAR_EVENTS,
   CLEAR_NEW_EVENT_FLAG,
-  HYDRATE_POPOUT_STATE,
   MARK_EVENTS_READ,
   OPTIMISTIC_REACTION,
   RECEIVED_CONTEXT_UNREAD_EVENTS,
@@ -11,11 +10,12 @@ import {
   RECEIVED_NEW_EVENT,
   RECEIVED_UNREAD_EVENTS,
   RECEIVED_UPDATED_EVENT,
+  removedEvent,
   SET_ERROR,
   SET_LOADING,
 } from "./actions";
 import reducer from "./reducer";
-import type { EventEntry } from "./types/timeline";
+import type { EventEntry, EventFeedState } from "./types/timeline";
 
 function makeEvent(overrides: Partial<EventEntry> = {}): EventEntry {
   return {
@@ -42,6 +42,8 @@ describe("reducer", () => {
       newEventIds: [],
       updatedEventIds: [],
       websocketRevision: 0,
+      reconnectRevision: 0,
+      readRevision: 0,
       unreadEventIdsByContext: {},
       timelineOrder: "oldest_first",
       enableReactions: true,
@@ -49,6 +51,22 @@ describe("reducer", () => {
       viewTeamId: "",
       viewChannelId: "",
     });
+  });
+
+  it("preserves unread IDs from the previously loaded plugin on a live upgrade", () => {
+    const previous = {
+      ...initial,
+      readRevision: undefined,
+      reconnectRevision: undefined,
+      unreadEventIdsByContext: { "t1:c1": ["e1", "e2"] },
+    } as unknown as EventFeedState;
+    const updated = reducer(previous, {
+      type: MARK_EVENTS_READ,
+      teamId: "t1",
+      eventIds: ["e1"],
+      seenAt: { e1: 1000 },
+    });
+    expect(updated.unreadEventIdsByContext).toEqual({ "t1:c1": { e2: 0 } });
   });
 
   it("tracks repeated websocket updates independently of fetches and animation flags", () => {
@@ -73,42 +91,11 @@ describe("reducer", () => {
     ).toBe(3);
   });
 
-  it("hydrates popout state and context", () => {
-    const state = reducer(initial, {
-      type: HYDRATE_POPOUT_STATE,
-      teamId: "team123",
-      channelId: "channel123",
-      hydratedState: {
-        events: [makeEvent({ id: "e2" })],
-        isLoading: false,
-        error: null,
-        total: 1,
-        newEventIds: ["e2"],
-        updatedEventIds: [],
-        unreadEventIdsByContext: { "team123:channel123": ["e2"] },
-        timelineOrder: "newest_first",
-        enableReactions: false,
-        currentUserId: "user123",
-        viewTeamId: "",
-        viewChannelId: "",
-      },
-    } as EventFeedAction);
-
-    expect(state.events[0].id).toBe("e2");
-    expect(state.timelineOrder).toBe("newest_first");
-    expect(state.enableReactions).toBe(false);
-    expect(state.currentUserId).toBe("user123");
-    expect(state.viewTeamId).toBe("team123");
-    expect(state.viewChannelId).toBe("channel123");
-    expect(state.unreadEventIdsByContext).toEqual({
-      "team123:channel123": ["e2"],
-    });
-  });
-
   describe("events", () => {
     it("replaces events on RECEIVED_EVENTS with append=false", () => {
       const action: EventFeedAction = {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [makeEvent({ id: "e1" }), makeEvent({ id: "e2" })],
         total: 5,
         append: false,
@@ -121,12 +108,14 @@ describe("reducer", () => {
     it("appends events on RECEIVED_EVENTS with append=true", () => {
       const existing = reducer(initial, {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [makeEvent({ id: "e1" })],
         total: 2,
         append: false,
       });
       const state = reducer(existing, {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [makeEvent({ id: "e2" })],
         total: 2,
         append: true,
@@ -139,6 +128,7 @@ describe("reducer", () => {
     it("prepends new event on RECEIVED_NEW_EVENT", () => {
       const existing = reducer(initial, {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [makeEvent({ id: "e1" })],
         total: 1,
         append: false,
@@ -154,6 +144,7 @@ describe("reducer", () => {
     it("preserves reactions when an updated event payload omits them", () => {
       const existing = reducer(initial, {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [
           makeEvent({
             id: "e1",
@@ -189,6 +180,7 @@ describe("reducer", () => {
     it("deduplicates on RECEIVED_NEW_EVENT", () => {
       const existing = reducer(initial, {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [makeEvent({ id: "e1" })],
         total: 1,
         append: false,
@@ -214,7 +206,9 @@ describe("reducer", () => {
         unreadEventIds: ["e2", "e2"],
       });
 
-      expect(state.unreadEventIdsByContext).toEqual({ "t1:c1": ["e2"] });
+      expect(state.unreadEventIdsByContext).toEqual({
+        "t1:_global": { e2: 1000 },
+      });
     });
 
     it("reconciles context unread refresh without setting error state", () => {
@@ -230,14 +224,17 @@ describe("reducer", () => {
         type: RECEIVED_CONTEXT_UNREAD_EVENTS,
         teamId: "t1",
         channelId: "c1",
-        visibleEventIds: ["e1", "e3"],
+        visibleEvents: [
+          makeEvent({ id: "e1", channels: ["c1"] }),
+          makeEvent({ id: "e3", channels: ["c1"] }),
+        ],
         unreadEventIds: ["e3"],
       });
 
       expect(state.error).toBeNull();
       expect(state.unreadEventIdsByContext).toEqual({
-        "t1:c1": ["e3"],
-        "t1:c2": ["e2"],
+        "t1:c1": { e3: 1000 },
+        "t1:c2": { e2: 1000 },
       });
     });
 
@@ -252,9 +249,9 @@ describe("reducer", () => {
       });
 
       expect(state.unreadEventIdsByContext).toEqual({
-        "t1:b": ["channel-b", "multi"],
-        "t1:_global": ["team-wide"],
-        "t1:a": ["multi"],
+        "t1:b": { "channel-b": 1000, multi: 1000 },
+        "t1:_global": { "team-wide": 1000 },
+        "t1:a": { multi: 1000 },
       });
     });
 
@@ -274,11 +271,99 @@ describe("reducer", () => {
       });
 
       expect(state.unreadEventIdsByContext).toEqual({
-        "t1:a": [],
-        "t1:b": [],
-        "t2:a": ["other-team"],
+        "t2:a": { "other-team": 1000 },
       });
     });
+  });
+
+  it("keeps live rows scoped and removes only the audience that lost access", () => {
+    const event = makeEvent({ channels: ["c1", "c2"] });
+    const feed = reducer(initial, {
+      type: RECEIVED_EVENTS,
+      events: [event],
+      total: 1,
+      teamId: "t1",
+      channelId: "c1",
+      unreadEventIds: [event.id],
+    });
+    const unrelated = reducer(feed, {
+      type: RECEIVED_NEW_EVENT,
+      event: makeEvent({ id: "other", channels: ["c3"] }),
+    });
+    expect(unrelated.events).toBe(feed.events);
+    expect(unrelated.total).toBe(feed.total);
+    const removed = reducer(unrelated, removedEvent("t1", event.id, "c1"));
+    expect(removed.events).toEqual([]);
+    expect(removed.unreadEventIdsByContext).toEqual({ "t1:c2": { e1: 1000 } });
+    expect(removed.total).toBe(0);
+  });
+
+  it("keeps the viewer's reaction when a shared update reports self=false", () => {
+    const row = makeEvent({
+      client_reactions: {
+        eyes: { count: 5, self: true, recent_users: ["a", "b", "c"] },
+      },
+    });
+    const state = reducer(initial, {
+      type: RECEIVED_EVENTS,
+      events: [row],
+      total: 1,
+      teamId: "t1",
+    });
+    const edited = reducer(state, {
+      type: RECEIVED_UPDATED_EVENT,
+      event: {
+        ...row,
+        title: "new",
+        client_reactions: {
+          eyes: { count: 6, self: false, recent_users: ["b", "c", "d"] },
+        },
+      },
+    });
+    expect(edited.events[0].client_reactions?.eyes).toEqual({
+      count: 6,
+      self: true,
+      recent_users: ["b", "c", "d"],
+    });
+  });
+
+  it("preserves newer unread updates across old page responses and read acknowledgements", () => {
+    const event = makeEvent({ id: "changed", channels: ["c1"] });
+    const live = reducer(initial, {
+      type: RECEIVED_UNREAD_EVENTS,
+      events: [event, makeEvent({ id: "older-page", channels: ["c1"] })],
+    });
+    const stale = reducer(live, {
+      type: RECEIVED_CONTEXT_UNREAD_EVENTS,
+      teamId: "t1",
+      channelId: "c1",
+      visibleEvents: [{ ...event, timestamp: 990 }],
+      unreadEventIds: [],
+    });
+    const ack = reducer(stale, {
+      type: MARK_EVENTS_READ,
+      teamId: "t1",
+      eventIds: ["changed"],
+      seenAt: { changed: 990 },
+    });
+    expect(ack.unreadEventIdsByContext).toEqual({
+      "t1:c1": { changed: 1000, "older-page": 1000 },
+    });
+  });
+
+  it("does not restore prior channel membership from an older unread response", () => {
+    const live = reducer(initial, {
+      type: RECEIVED_UNREAD_EVENTS,
+      events: [makeEvent({ channels: ["new"] })],
+    });
+    const old = reducer(live, {
+      type: RECEIVED_CONTEXT_UNREAD_EVENTS,
+      teamId: "t1",
+      channelId: "old",
+      visibleEvents: [makeEvent({ timestamp: 990, channels: ["old"] })],
+      unreadEventIds: ["e1"],
+    });
+    expect(old.unreadEventIdsByContext).toEqual({ "t1:new": { e1: 1000 } });
   });
 
   describe("isLoading", () => {
@@ -298,6 +383,7 @@ describe("reducer", () => {
     it("updates on RECEIVED_EVENTS", () => {
       const state = reducer(initial, {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [],
         total: 42,
         append: false,
@@ -306,28 +392,37 @@ describe("reducer", () => {
     });
 
     it("increments on RECEIVED_NEW_EVENT", () => {
-      const state = reducer(initial, {
-        type: RECEIVED_NEW_EVENT,
-        event: makeEvent(),
-      });
+      const state = reducer(
+        { ...initial, viewTeamId: "t1" },
+        {
+          type: RECEIVED_NEW_EVENT,
+          event: makeEvent(),
+        },
+      );
       expect(state.total).toBe(1);
     });
   });
 
   describe("newEventIds", () => {
     it("tracks new event ids", () => {
-      const state = reducer(initial, {
-        type: RECEIVED_NEW_EVENT,
-        event: makeEvent({ id: "e1" }),
-      });
+      const state = reducer(
+        { ...initial, viewTeamId: "t1" },
+        {
+          type: RECEIVED_NEW_EVENT,
+          event: makeEvent({ id: "e1" }),
+        },
+      );
       expect(state.newEventIds).toContain("e1");
     });
 
     it("clears event id on CLEAR_NEW_EVENT_FLAG", () => {
-      const withNew = reducer(initial, {
-        type: RECEIVED_NEW_EVENT,
-        event: makeEvent({ id: "e1" }),
-      });
+      const withNew = reducer(
+        { ...initial, viewTeamId: "t1" },
+        {
+          type: RECEIVED_NEW_EVENT,
+          event: makeEvent({ id: "e1" }),
+        },
+      );
       const state = reducer(withNew, {
         type: CLEAR_NEW_EVENT_FLAG,
         eventId: "e1",
@@ -346,6 +441,7 @@ describe("reducer", () => {
       const withError = reducer(initial, { type: SET_ERROR, error: "fail" });
       const state = reducer(withError, {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [],
         total: 0,
         append: false,
@@ -358,6 +454,7 @@ describe("reducer", () => {
     it("resets events, total, and error", () => {
       const stateWithEvents = reducer(undefined, {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [makeEvent({ id: "1" })],
         total: 1,
         timelineOrder: "oldest_first",
@@ -376,6 +473,7 @@ describe("reducer", () => {
     it("optimistically adds a reaction", () => {
       const stateWithEvent = reducer(undefined, {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [makeEvent({ id: "e1" })],
         total: 1,
         append: false,
@@ -393,6 +491,7 @@ describe("reducer", () => {
     it("optimistically removes a reaction", () => {
       const stateWithEvent = reducer(undefined, {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [
           {
             ...makeEvent({ id: "e1" }),
@@ -419,6 +518,7 @@ describe("reducer", () => {
     it("applies the canonical reaction map from a mutation response", () => {
       const stateWithEvent = reducer(undefined, {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [makeEvent({ id: "e1" })],
         total: 1,
         append: false,
@@ -440,6 +540,7 @@ describe("reducer", () => {
     it("clears reactions when the mutation response is empty", () => {
       const stateWithEvent = reducer(undefined, {
         type: RECEIVED_EVENTS,
+        teamId: "t1",
         events: [
           makeEvent({
             id: "e1",

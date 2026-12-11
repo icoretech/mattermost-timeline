@@ -1,4 +1,5 @@
-import React from "react";
+import React, { act, StrictMode } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { withIntl } from "../test_utils";
 import type { ReactionClientSummary, TimelineUser } from "../types/timeline";
@@ -35,15 +36,45 @@ describe("ReactionPill", () => {
     expect(html).not.toContain("https://attacker.invalid/pixel.png");
   });
 
-  it("adds a cache-buster when last_picture_update is present", () => {
-    const html = renderPill({
-      username: "alice",
-      avatar_url: "https://attacker.invalid/pixel.png",
-      last_picture_update: 123,
-    });
-
-    expect(html).toContain('src="/api/v4/users/user-1/image?_=123"');
-    expect(html).not.toContain("https://attacker.invalid/pixel.png");
+  it("loads reaction users on focus across Strict Mode effect replays", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(
+          withIntl(
+            <StrictMode>
+              <ReactionPill
+                icon="eyes"
+                summary={summary}
+                onToggle={() => {}}
+                onFetchUsers={async () => ["user-1"]}
+                getUser={() => ({ username: "reader", last_picture_update: 0 })}
+              />
+            </StrictMode>,
+          ),
+        ),
+      );
+      const pill = container.querySelector("button");
+      await act(async () => pill?.focus());
+      expect(pill?.getAttribute("title")).toBe("reader");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+  it("loads avatars from the configured Mattermost subpath with their picture version", () => {
+    const original = window.basename;
+    window.basename = "/chat";
+    try {
+      const html = renderPill({ username: "reader", last_picture_update: 123 });
+      expect(html).toContain('src="/chat/api/v4/users/user-1/image?_=123"');
+    } finally {
+      window.basename = original;
+    }
   });
 
   it.each([

@@ -2,15 +2,16 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  HYDRATE_POPOUT_STATE,
   MARK_EVENTS_READ,
   RECEIVED_UNREAD_EVENTS,
+  RECONNECT,
+  REMOVED_EVENT,
   SET_CURRENT_USER_ID,
-  SET_VIEW_CONTEXT,
 } from "./actions";
 import { catalogs } from "./i18n_catalogs";
 import manifest from "./manifest";
 import { withIntl } from "./test_utils";
+import type { RHSPluginPopoutListeners } from "./types/mattermost-webapp";
 
 describe("plugin entrypoint", () => {
   afterEach(() => {
@@ -32,48 +33,24 @@ describe("plugin entrypoint", () => {
     );
   });
 
-  it("registers RHS popout support and hydrates popout state", async () => {
+  it("honors read acknowledgements from a popout of the opened team after parent navigation", async () => {
     const registerPlugin = vi.fn();
     const dispatch = vi.fn();
-    const pluginState = {
-      events: [],
-      isLoading: false,
-      error: null,
-      total: 0,
-      newEventIds: [],
-      updatedEventIds: [],
-      timelineOrder: "oldest_first",
-      enableReactions: true,
-      currentUserId: "user123",
-      viewTeamId: "team123",
-      viewChannelId: "channel123",
-    };
-
     let popoutListener:
       | ((
           teamName: string,
           channelName: string | undefined,
-          listeners: {
-            sendToPopout: (channel: string, data?: unknown) => void;
-            onMessageFromPopout: (
-              callback: (channel: string, data?: unknown) => void,
-            ) => void;
-          },
+          listeners: RHSPluginPopoutListeners,
         ) => void)
       | undefined;
-    let parentListener: ((channel: string, data?: unknown) => void) | undefined;
-
     window.registerPlugin = registerPlugin;
     window.WebappUtils = {
       popouts: {
         isPopoutWindow: vi.fn(() => true),
-        onMessageFromParent: vi.fn((callback) => {
-          parentListener = callback;
-        }),
+        onMessageFromParent: vi.fn(),
         sendToParent: vi.fn(),
       },
     };
-
     await import("./index");
 
     const plugin = registerPlugin.mock.calls[0][1] as {
@@ -86,16 +63,23 @@ describe("plugin entrypoint", () => {
       getState: () => ({
         entities: {
           users: { currentUserId: "user123" },
-          teams: { currentTeamId: "team123" },
-          channels: { currentChannelId: "channel123" },
+          teams: {
+            currentTeamId: "other",
+            teams: {
+              team123: { name: "team-name" },
+              other: { name: "other-team" },
+            },
+          },
+          channels: { currentChannelId: "other-channel" },
         },
-        [`plugins-${manifest.id}`]: pluginState,
       }),
     };
 
     const registry = {
       registerReducer: vi.fn(),
       registerTranslations: vi.fn(),
+      registerReconnectHandler: vi.fn(),
+      unregisterReconnectHandler: vi.fn(),
       registerAdminConsoleCustomSetting: vi.fn(),
       registerRightHandSidebarComponent: vi.fn(
         (_component: unknown, _title: unknown) => ({
@@ -144,147 +128,29 @@ describe("plugin entrypoint", () => {
       manifest.id,
       expect.any(Function),
     );
-    expect(window.WebappUtils?.popouts?.sendToParent).toHaveBeenCalledWith(
-      "GET_TIMELINE_POPOUT_STATE",
-    );
-
-    parentListener?.("SEND_TIMELINE_POPOUT_STATE", {
-      teamId: "team123",
-      channelId: "channel123",
-      currentUserId: "user123",
-      pluginState,
-    });
-
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: SET_VIEW_CONTEXT,
-        teamId: "team123",
-        channelId: "channel123",
-      }),
-    );
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: HYDRATE_POPOUT_STATE,
-        teamId: "team123",
-        channelId: "channel123",
-      }),
-    );
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: SET_CURRENT_USER_ID,
-        currentUserId: "user123",
-      }),
-    );
-
-    const sendToPopout = vi.fn();
+    expect(window.WebappUtils?.popouts?.sendToParent).not.toHaveBeenCalled();
+    // The host gives the plugin an empty set when the browser blocks window.open.
+    popoutListener?.("team-name", "channel-name", {});
+    let notify: ((channel: string, payload: unknown) => void) | undefined;
     popoutListener?.("team-name", "channel-name", {
-      sendToPopout,
-      onMessageFromPopout: (callback) => callback("GET_TIMELINE_POPOUT_STATE"),
+      onMessageFromPopout: (callback) => {
+        notify = callback;
+      },
     });
-
-    expect(sendToPopout).toHaveBeenCalledWith(
-      "SEND_TIMELINE_POPOUT_STATE",
-      expect.objectContaining({
-        teamId: "team123",
-        channelId: "channel123",
-        currentUserId: "user123",
-        pluginState,
-      }),
-    );
-
-    popoutListener?.("team-name", "channel-name", {
-      sendToPopout,
-      onMessageFromPopout: (callback) =>
-        callback("TIMELINE_MARK_CONTEXT_READ", {
-          teamId: "team123",
-          eventIds: ["event-1"],
-        }),
-    });
-
-    expect(dispatch).toHaveBeenCalledWith({
-      type: MARK_EVENTS_READ,
+    dispatch.mockClear();
+    const ack = {
       teamId: "team123",
       eventIds: ["event-1"],
+      seenAt: { "event-1": 123 },
+    };
+    notify?.("TIMELINE_MARK_CONTEXT_READ", { ...ack, teamId: "other" });
+    notify?.("TIMELINE_MARK_CONTEXT_READ", {
+      ...ack,
+      seenAt: { "event-2": 456 },
     });
-  });
-
-  it("ignores invalid popout plugin state instead of hydrating it", async () => {
-    const registerPlugin = vi.fn();
-    const dispatch = vi.fn();
-    let parentListener: ((channel: string, data?: unknown) => void) | undefined;
-
-    window.registerPlugin = registerPlugin;
-    window.WebappUtils = {
-      popouts: {
-        isPopoutWindow: vi.fn(() => true),
-        onMessageFromParent: vi.fn((callback) => {
-          parentListener = callback;
-        }),
-        sendToParent: vi.fn(),
-      },
-    };
-
-    await import("./index");
-
-    const plugin = registerPlugin.mock.calls[0][1] as {
-      initialize: (registry: unknown, store: unknown) => void;
-    };
-    const store = {
-      subscribe: vi.fn(() => () => {}),
-      dispatch,
-      getState: () => ({
-        entities: {
-          users: { currentUserId: "user123" },
-          teams: { currentTeamId: "team123" },
-          channels: { currentChannelId: "channel123" },
-        },
-      }),
-    };
-    const registry = {
-      registerReducer: vi.fn(),
-      registerTranslations: vi.fn(),
-      registerAdminConsoleCustomSetting: vi.fn(),
-      registerRightHandSidebarComponent: vi.fn(() => ({
-        toggleRHSPlugin: { type: "toggle_rhs" },
-      })),
-      registerChannelHeaderButtonAction: vi.fn(),
-      registerWebSocketEventHandler: vi.fn(),
-      registerRHSPluginPopoutListener: vi.fn(),
-    };
-
-    plugin.initialize(registry, store);
-
-    parentListener?.("SEND_TIMELINE_POPOUT_STATE", {
-      teamId: "team123",
-      channelId: "channel123",
-      currentUserId: "user123",
-      pluginState: {
-        events: [
-          {
-            id: "event-1",
-            team_id: "team123",
-            timestamp: 1000,
-            title: "malformed event",
-            event_type: "info",
-            links: [{ url: "https://example.com", label: 123 }],
-          },
-        ],
-        isLoading: false,
-        error: null,
-        total: 1,
-        newEventIds: [],
-        updatedEventIds: [],
-        timelineOrder: "oldest_first",
-        enableReactions: true,
-        currentUserId: "user123",
-        viewTeamId: "team123",
-        viewChannelId: "channel123",
-      },
-    });
-
-    expect(dispatch).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: HYDRATE_POPOUT_STATE }),
-    );
+    expect(dispatch).not.toHaveBeenCalled();
+    notify?.("TIMELINE_MARK_CONTEXT_READ", ack);
+    expect(dispatch).toHaveBeenCalledWith({ type: MARK_EVENTS_READ, ...ack });
   });
 
   it("routes timeline websocket events to unread state and ignores reactions", async () => {
@@ -301,13 +167,19 @@ describe("plugin entrypoint", () => {
 
     const plugin = registerPlugin.mock.calls[0][1] as {
       initialize: (registry: unknown, store: unknown) => void;
+      uninitialize: () => void;
     };
+    let hostUserId = "";
+    let notifyUserChanged: (() => void) | undefined;
     const store = {
-      subscribe: vi.fn(() => () => {}),
+      subscribe: vi.fn((listener) => {
+        if (!notifyUserChanged) notifyUserChanged = listener;
+        return () => {};
+      }),
       dispatch,
       getState: () => ({
         entities: {
-          users: { currentUserId: "user123" },
+          users: { currentUserId: hostUserId },
           teams: { currentTeamId: "team123" },
           channels: { currentChannelId: "channel123" },
         },
@@ -316,6 +188,8 @@ describe("plugin entrypoint", () => {
     const registry = {
       registerReducer: vi.fn(),
       registerTranslations: vi.fn(),
+      registerReconnectHandler: vi.fn(),
+      unregisterReconnectHandler: vi.fn(),
       registerAdminConsoleCustomSetting: vi.fn(),
       registerRightHandSidebarComponent: vi.fn(() => ({
         toggleRHSPlugin: { type: "toggle_rhs" },
@@ -328,6 +202,19 @@ describe("plugin entrypoint", () => {
     };
 
     plugin.initialize(registry, store);
+
+    hostUserId = "user123";
+    notifyUserChanged?.();
+    expect(dispatch).toHaveBeenCalledWith({
+      type: SET_CURRENT_USER_ID,
+      currentUserId: "user123",
+    });
+    hostUserId = "";
+    notifyUserChanged?.();
+    expect(dispatch).toHaveBeenCalledWith({
+      type: SET_CURRENT_USER_ID,
+      currentUserId: "",
+    });
 
     const newEvent = {
       id: "event-1",
@@ -376,5 +263,22 @@ describe("plugin entrypoint", () => {
     expect(dispatch).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: RECEIVED_UNREAD_EVENTS }),
     );
+    dispatch.mockClear();
+    const removed = handlers.get(`custom_${manifest.id}_removed_event`);
+    removed?.({ data: { event_id: "event-1", team_id: "team123" } });
+    expect(dispatch).not.toHaveBeenCalled();
+    removed?.({
+      data: { event_id: "event-1", team_id: "team123", channel_id: "" },
+    });
+    expect(dispatch).toHaveBeenCalledWith({
+      type: REMOVED_EVENT,
+      teamId: "team123",
+      eventId: "event-1",
+      channelId: "",
+    });
+    registry.registerReconnectHandler.mock.calls[0][0]();
+    expect(dispatch).toHaveBeenCalledWith({ type: RECONNECT });
+    plugin.uninitialize();
+    expect(registry.unregisterReconnectHandler).toHaveBeenCalledOnce();
   });
 });

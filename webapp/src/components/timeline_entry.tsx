@@ -163,8 +163,10 @@ const TimelineEntry: React.FC<Props> = ({
   getUser,
 }) => {
   const { t } = useMessages();
-  const config =
-    EVENT_TYPE_CONFIG[event.event_type] || EVENT_TYPE_CONFIG.generic;
+  const knownType = Object.hasOwn(EVENT_TYPE_CONFIG, event.event_type);
+  const config = knownType
+    ? EVENT_TYPE_CONFIG[event.event_type]
+    : EVENT_TYPE_CONFIG.generic;
   const IconComponent = config.icon;
 
   const handleAnimationEnd = useCallback(() => {
@@ -188,9 +190,8 @@ const TimelineEntry: React.FC<Props> = ({
 
   const metadataItems = timelineMetadataItems(event, t);
   const metadataTitle = timelineMetadataTitle(event, t);
-  const eventTypeKey = EVENT_TYPE_MESSAGES[event.event_type];
-  const eventTypeLabel = eventTypeKey
-    ? t(eventTypeKey)
+  const eventTypeLabel = knownType
+    ? t(EVENT_TYPE_MESSAGES[event.event_type])
     : event.event_type.replace(/_/g, " ");
   const eventTypeTitle = event.source
     ? `${eventTypeLabel} · ${t("timeline.sourceValue", { value: event.source })}`

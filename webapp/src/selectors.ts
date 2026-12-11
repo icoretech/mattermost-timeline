@@ -30,29 +30,17 @@ export function getPluginState(state: GlobalState): EventFeedState | undefined {
   ];
 }
 
-// Returns empty string when no team is selected; callers use truthiness to guard.
+// The host also selects the team and channel from the RHS popup's own route.
 export function getCurrentTeamId(state: GlobalState): string {
-  return (
-    state.entities.teams.currentTeamId ||
-    getPluginState(state)?.viewTeamId ||
-    ""
-  );
+  return state.entities.teams.currentTeamId;
 }
 
 export function getCurrentChannelId(state: GlobalState): string {
-  return (
-    state.entities.channels.currentChannelId ||
-    getPluginState(state)?.viewChannelId ||
-    ""
-  );
+  return state.entities.channels.currentChannelId;
 }
 
 export function getCurrentUserId(state: GlobalState): string {
-  return (
-    state.entities.users.currentUserId ||
-    getPluginState(state)?.currentUserId ||
-    ""
-  );
+  return state.entities.users.currentUserId;
 }
 function getCurrentUserProfile(state: GlobalState): UserProfile | undefined {
   return state.entities.users.profiles?.[getCurrentUserId(state)];
@@ -103,10 +91,11 @@ export function getCurrentTimelineUnreadEventIds(state: GlobalState): string[] {
   );
   const globalContextKey = getTimelineContextKey(currentTeamId, "");
 
-  const currentContextIds =
-    pluginState.unreadEventIdsByContext[currentContextKey] || [];
+  const currentContextIds = Object.keys(
+    pluginState.unreadEventIdsByContext[currentContextKey] || {},
+  );
   const globalContextIds = currentChannelId
-    ? pluginState.unreadEventIdsByContext[globalContextKey] || []
+    ? Object.keys(pluginState.unreadEventIdsByContext[globalContextKey] || {})
     : [];
 
   return dedupeIds([...currentContextIds, ...globalContextIds]);

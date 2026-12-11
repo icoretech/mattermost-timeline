@@ -1,6 +1,5 @@
 import { vi } from "vitest";
 import {
-  fetchEvents,
   parseNewEventWebSocket,
   parseUpdatedEventWebSocket,
   RECEIVED_EVENTS,
@@ -8,8 +7,9 @@ import {
   RECEIVED_UPDATED_EVENT,
   SET_ERROR,
 } from "./actions";
-import { isEventEntry, isEventFeedState } from "./timeline_validation";
-import type { EventEntry, EventFeedState } from "./types/timeline";
+import { fetchEvents } from "./feed_requests";
+import { isEventEntry } from "./timeline_validation";
+import type { EventEntry } from "./types/timeline";
 
 const event: EventEntry = {
   id: "sample-event",
@@ -159,30 +159,6 @@ describe("custom fields at event boundaries", () => {
       expect(dispatch).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: RECEIVED_EVENTS }),
       );
-    },
-  );
-
-  it.each(invalidFields)(
-    "rejects %s from popout hydration",
-    (_name, custom_fields) => {
-      const state: EventFeedState = {
-        events: [event],
-        isLoading: false,
-        error: null,
-        total: 1,
-        newEventIds: [],
-        updatedEventIds: [],
-        unreadEventIdsByContext: {},
-        timelineOrder: "newest_first",
-        enableReactions: false,
-        currentUserId: "",
-        viewTeamId: event.team_id,
-        viewChannelId: "",
-      };
-
-      expect(
-        isEventFeedState({ ...state, events: [{ ...event, custom_fields }] }),
-      ).toBe(false);
     },
   );
 });

@@ -1,6 +1,7 @@
 import type { MutableRefObject } from "react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { type EventFeedThunk, markVisibleEventsRead } from "../actions";
+import { canMessageTimelineParent } from "../popout";
 import type { EventEntry } from "../types/timeline";
 
 type TimelineReadTrackingDispatch = (
@@ -34,10 +35,16 @@ export function useTimelineReadTracking({
   viewChannelId,
   viewTeamId,
 }: TimelineReadTrackingArgs) {
+  const pending = useRef<Promise<void> | null>(null);
   useEffect(() => {
-    const visibleEventIds = renderedEvents.map((event) => event.id);
     const unreadIdSet = new Set(currentUnreadEventIds);
-    const eventIdsToMark = visibleEventIds.filter((id) => unreadIdSet.has(id));
+    const unreadEvents = renderedEvents.filter((event) =>
+      unreadIdSet.has(event.id),
+    );
+    const eventIdsToMark = unreadEvents.map((event) => event.id);
+    const seenAt = Object.fromEntries(
+      unreadEvents.map((event) => [event.id, event.timestamp]),
+    );
     const eventSignature = renderedEvents
       .map((event) => `${event.id}:${event.timestamp}`)
       .join("|");
@@ -56,22 +63,43 @@ export function useTimelineReadTracking({
     }
 
     readMarkedSignatureRef.current = markSignature;
-    void Promise.resolve(
+    const saving = Promise.resolve(
       dispatch(
-        markVisibleEventsRead(viewTeamId, viewChannelId, eventIdsToMark),
+        markVisibleEventsRead(
+          viewTeamId,
+          viewChannelId,
+          eventIdsToMark,
+          seenAt,
+        ),
       ),
     )
       .then(() => {
-        if (window.WebappUtils?.popouts?.isPopoutWindow()) {
-          window.WebappUtils.popouts.sendToParent(markPopoutContextRead, {
+        if (canMessageTimelineParent()) {
+          window.WebappUtils?.popouts?.sendToParent(markPopoutContextRead, {
             teamId: viewTeamId,
             eventIds: eventIdsToMark,
+            seenAt,
           });
         }
       })
       .catch((markReadError: unknown) => {
-        console.error("Event Feed: failed to mark events read", markReadError);
+        if (readMarkedSignatureRef.current === markSignature)
+          readMarkedSignatureRef.current = "";
+        if (
+          !(
+            markReadError instanceof DOMException &&
+            markReadError.name === "AbortError"
+          )
+        )
+          console.error(
+            "Event Feed: failed to mark events read",
+            markReadError,
+          );
       });
+    pending.current = saving;
+    void saving.finally(() => {
+      if (pending.current === saving) pending.current = null;
+    });
   }, [
     dispatch,
     renderedEvents,
@@ -85,4 +113,5 @@ export function useTimelineReadTracking({
     markPopoutContextRead,
     readMarkedSignatureRef,
   ]);
+  return pending;
 }

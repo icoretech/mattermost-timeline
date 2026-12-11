@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useMemo, useState } from "react";
-import type { EventFetchFilters } from "../actions";
+import type { EventFetchFilters } from "../feed_requests";
 import type { TimelineStatus } from "../types/timeline";
 
 export type TimelineSeverityFilter = "" | "info" | "warning" | "critical";

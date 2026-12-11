@@ -35,7 +35,7 @@ function makeState({
     },
     [`plugins-${manifest.id}`]: {
       unreadEventIdsByContext: unread
-        ? { [`${teamId}:${channelId}`]: ["event-1"] }
+        ? { [`${teamId}:${channelId}`]: { "event-1": 1000 } }
         : {},
     },
   };

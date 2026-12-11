@@ -1,6 +1,7 @@
 {
   "timeline.loading": "이벤트 불러오는 중...",
   "timeline.emptyTitle": "아직 이벤트가 없습니다",
+  "timeline.noMatches": "일치하는 이벤트가 없습니다",
   "timeline.emptyHint": "이 팀 또는 채널에 웹훅을 보내면 새 이벤트가 여기에 자동으로 표시됩니다.",
   "timeline.loadOlder": "이전 이벤트 불러오기",
   "timeline.active": "활성",

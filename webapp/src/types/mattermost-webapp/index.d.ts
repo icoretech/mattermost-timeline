@@ -41,8 +41,7 @@ export type PluginSiteStatsHandler = () => Promise<
 >;
 
 export type RHSPluginPopoutListeners = {
-  sendToPopout: (channel: string, data?: unknown) => void;
-  onMessageFromPopout: (
+  onMessageFromPopout?: (
     callback: (channel: string, data?: unknown) => void,
   ) => void;
 };

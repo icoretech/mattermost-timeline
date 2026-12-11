@@ -1,10 +1,9 @@
+import type { GlobalState } from "@mattermost/types/store";
 import { vi } from "vitest";
-
 import {
   addReaction,
   CLEAR_NEW_EVENT_FLAG,
   clearNewEventFlag,
-  fetchEvents,
   fetchReactionUsers,
   MARK_EVENTS_READ,
   markVisibleEventsRead,
@@ -19,11 +18,13 @@ import {
   RECEIVED_REACTION_UPDATED,
   RECEIVED_UPDATED_EVENT,
   receivedNewEvent,
-  refreshUnreadEvents,
+  removedEvent,
   removeReaction,
   SET_ERROR,
   SET_LOADING,
 } from "./actions";
+import { fetchEvents, refreshUnreadEvents } from "./feed_requests";
+import reducer from "./reducer";
 import { isEventEntry } from "./timeline_validation";
 
 describe("action creators", () => {
@@ -199,6 +200,81 @@ describe("reaction mutation thunks", () => {
     vi.restoreAllMocks();
   });
 
+  it("sends a second reaction for the same event only after the first write settles", async () => {
+    const first = Promise.withResolvers<Response>();
+    const fetch = vi.mocked(globalThis.fetch);
+    fetch
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(Response.json({}));
+    const added = addReaction("sample", "eyes")(mockDispatch);
+    const removed = removeReaction("sample", "eyes")(mockDispatch);
+    try {
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      first.resolve(Response.json(validReactionMap));
+      await Promise.all([added, removed]);
+    }
+    expect(fetch.mock.calls.map(([, options]) => options?.method)).toEqual([
+      "PUT",
+      "DELETE",
+    ]);
+    expect(mockDispatch).toHaveBeenLastCalledWith({
+      type: RECEIVED_EVENT_REACTIONS,
+      eventId: "sample",
+      reactions: {},
+    });
+  });
+  it.each(["eyes", "heart"])(
+    "preserves newer socket updates to %s while an HTTP acknowledgement is in flight",
+    async (icon) => {
+      const event = {
+        id: "sample",
+        team_id: "team",
+        title: "sample",
+        event_type: "info",
+        timestamp: 1,
+      };
+      let pluginState = reducer(undefined, {
+        type: RECEIVED_EVENTS,
+        events: [event],
+        total: 1,
+        teamId: "team",
+      });
+      const getState = () =>
+        ({
+          "plugins-ch.icorete.mattermost-timeline": pluginState,
+        }) as unknown as GlobalState;
+      const dispatch = <A extends Parameters<typeof reducer>[1]>(
+        action: A,
+      ): A => {
+        pluginState = reducer(pluginState, action);
+        return action;
+      };
+      const response = Promise.withResolvers<Response>();
+      vi.mocked(globalThis.fetch).mockReturnValueOnce(response.promise);
+      const saved = addReaction(event.id, "eyes")(dispatch, getState);
+      const remoteUsers = icon === "eyes" ? ["me", "other"] : ["other"];
+      dispatch({
+        type: RECEIVED_REACTION_UPDATED,
+        eventId: event.id,
+        icon,
+        count: remoteUsers.length,
+        userIds: remoteUsers,
+        currentUserId: "me",
+      });
+      response.resolve(
+        Response.json({ eyes: { count: 1, self: true, recent_users: ["me"] } }),
+      );
+      await saved;
+      expect(pluginState.events[0].client_reactions?.[icon]).toEqual({
+        count: remoteUsers.length,
+        self: icon === "eyes",
+        recent_users: remoteUsers,
+      });
+      expect(pluginState.events[0].client_reactions?.eyes?.self).toBe(true);
+    },
+  );
+
   it("returns the validated reaction map after adding a reaction", async () => {
     vi.mocked(globalThis.fetch).mockResolvedValue({
       ok: true,
@@ -366,6 +442,67 @@ describe("fetchEvents", () => {
       (c: unknown[]) => (c[0] as { type: string }).type === RECEIVED_EVENTS,
     );
     expect(receivedAction?.[0]).toMatchObject({ unreadEventIds: [] });
+  });
+
+  it("reloads an overlapped snapshot so an old GET cannot restore a removed event", async () => {
+    const event = {
+      id: "old",
+      title: "old",
+      team_id: "t1",
+      channels: ["c1"],
+      event_type: "info",
+      timestamp: 1000,
+    };
+    let pluginState = reducer(undefined, {
+      type: RECEIVED_EVENTS,
+      events: [event],
+      total: 1,
+      teamId: "t1",
+      channelId: "c1",
+    });
+    const getState = () =>
+      ({
+        "plugins-ch.icorete.mattermost-timeline": pluginState,
+      }) as unknown as GlobalState;
+    const dispatch = <A extends Parameters<typeof reducer>[1]>(
+      action: A,
+    ): A => {
+      pluginState = reducer(pluginState, action);
+      return action;
+    };
+    const first = Promise.withResolvers<Response>();
+    vi.mocked(globalThis.fetch)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(Response.json({ events: [], total: 0 }));
+    const pending = fetchEvents("t1", { channelId: "c1" })(dispatch, getState);
+    dispatch(removedEvent("t1", "old", "c1"));
+    first.resolve(Response.json({ events: [event], total: 1 }));
+    await pending;
+    expect(pluginState.events).toEqual([]);
+  });
+  it("stops retrying a list that changes during every response", async () => {
+    let revision = 0;
+    const getState = () =>
+      ({
+        "plugins-ch.icorete.mattermost-timeline": {
+          currentUserId: "viewer",
+          websocketRevision: revision,
+        },
+      }) as unknown as GlobalState;
+    vi.mocked(globalThis.fetch).mockImplementation(async () => {
+      revision++;
+      return Response.json({ events: [], total: 0 });
+    });
+
+    await fetchEvents("t1")(mockDispatch, getState);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
+    expect(mockDispatch).toHaveBeenCalledWith({
+      type: SET_ERROR,
+      error: "error.load",
+    });
+    expect(mockDispatch).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: RECEIVED_EVENTS }),
+    );
   });
 
   it("keeps the no-filter events URL compatible", async () => {
@@ -549,7 +686,7 @@ describe("unread thunks", () => {
       type: RECEIVED_CONTEXT_UNREAD_EVENTS,
       teamId: "t1",
       channelId: "c1",
-      visibleEventIds: ["e1"],
+      visibleEvents: events,
       unreadEventIds: ["e1"],
     });
     expect(
@@ -621,6 +758,43 @@ describe("unread thunks", () => {
     });
   });
 
+  it("sends acknowledged revisions in bounded requests under a Mattermost subpath", async () => {
+    vi.stubGlobal("basename", "/chat/");
+    const cookie = vi
+      .spyOn(document, "cookie", "get")
+      .mockReturnValue("MMCSRF=fixture-csrf");
+    const ids = Array.from({ length: 105 }, (_, i) => `id-${i}`);
+    const seenAt = Object.fromEntries(ids.map((id, i) => [id, i + 1]));
+    vi.mocked(globalThis.fetch).mockImplementation(async () =>
+      Response.json({ version: 1 }),
+    );
+    try {
+      await markVisibleEventsRead("team", "channel", ids, seenAt)(mockDispatch);
+      const calls = vi.mocked(globalThis.fetch).mock.calls;
+      expect(
+        calls.map((call) => JSON.parse(String(call[1]?.body)).event_ids.length),
+      ).toEqual([100, 5]);
+      for (const [url, opts] of calls) {
+        expect(url).toBe(
+          "/chat/plugins/ch.icorete.mattermost-timeline/api/v1/events/read",
+        );
+        expect(new Headers(opts?.headers).get("X-CSRF-Token")).toBe(
+          "fixture-csrf",
+        );
+        const body = JSON.parse(String(opts?.body));
+        expect(body.seen_at).toEqual(
+          Object.fromEntries(
+            ids
+              .filter((id) => body.event_ids.includes(id))
+              .map((id) => [id, seenAt[id]]),
+          ),
+        );
+      }
+    } finally {
+      cookie.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
   it("markVisibleEventsRead rejects invalid read state responses", async () => {
     vi.mocked(globalThis.fetch).mockResolvedValue({
       ok: true,

@@ -1,6 +1,7 @@
 {
   "timeline.loading": "Chargement des événements...",
   "timeline.emptyTitle": "Aucun événement pour le moment",
+  "timeline.noMatches": "Aucun événement correspondant",
   "timeline.emptyHint": "Envoyez un webhook à cette équipe ou à ce canal ; les nouveaux événements apparaîtront ici automatiquement.",
   "timeline.loadOlder": "Charger les événements plus anciens",
   "timeline.active": "Actifs",

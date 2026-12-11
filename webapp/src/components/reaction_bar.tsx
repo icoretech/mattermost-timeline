@@ -22,6 +22,7 @@ export default function ReactionBar({
 }: Props) {
   const { t } = useMessages();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
 
   const toggleReaction = useCallback(
@@ -39,6 +40,7 @@ export default function ReactionBar({
   const handlePickerSelect = useCallback(
     (icon: string) => {
       setPickerOpen(false);
+      toggleRef.current?.focus();
       toggleReaction(icon);
     },
     [toggleReaction],
@@ -46,14 +48,28 @@ export default function ReactionBar({
 
   useEffect(() => {
     if (!pickerOpen) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (barRef.current && !barRef.current.contains(e.target as Node)) {
+    const closeOutside = (event: Event) => {
+      if (
+        event.target instanceof Node &&
+        !barRef.current?.contains(event.target)
+      )
         setPickerOpen(false);
-      }
     };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("mousedown", closeOutside);
+    document.addEventListener("focusin", closeOutside);
+    return () => {
+      document.removeEventListener("mousedown", closeOutside);
+      document.removeEventListener("focusin", closeOutside);
+    };
   }, [pickerOpen]);
+
+  const closeOnEscape = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (pickerOpen && event.key === "Escape") {
+      event.stopPropagation();
+      setPickerOpen(false);
+      toggleRef.current?.focus();
+    }
+  };
 
   const reactionEntries = reactions
     ? Object.entries(reactions).filter(([, s]) => s.count > 0)
@@ -63,6 +79,9 @@ export default function ReactionBar({
     <div className="reaction-bar" ref={barRef}>
       <button
         type="button"
+        ref={toggleRef}
+        onKeyDown={closeOnEscape}
+        aria-expanded={pickerOpen}
         className={`reaction-bar__toggle ${pickerOpen ? "reaction-bar__toggle--active" : ""}`}
         onClick={() => setPickerOpen(!pickerOpen)}
         aria-label={t(pickerOpen ? "reaction.closePicker" : "reaction.add")}
@@ -71,6 +90,7 @@ export default function ReactionBar({
         {pickerOpen ? <X size={14} /> : <SmilePlus size={14} />}
       </button>
       <div
+        aria-hidden={!pickerOpen}
         className={`reaction-bar__tray ${pickerOpen ? "reaction-bar__tray--open" : ""}`}
       >
         {REACTIONS.map(({ icon, Icon }) => (
@@ -80,6 +100,8 @@ export default function ReactionBar({
             className="reaction-bar__tray-btn"
             aria-label={t(REACTION_MESSAGE_KEYS[icon])}
             title={t(REACTION_MESSAGE_KEYS[icon])}
+            aria-pressed={Boolean(reactions?.[icon]?.self)}
+            onKeyDown={closeOnEscape}
             onClick={() => handlePickerSelect(icon)}
             tabIndex={pickerOpen ? 0 : -1}
           >

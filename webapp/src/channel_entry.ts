@@ -1,6 +1,6 @@
 import type { GlobalState } from "@mattermost/types/store";
 import type { Store } from "redux";
-import { refreshUnreadEvents } from "./actions";
+import { refreshUnreadEvents } from "./feed_requests";
 import { isRecord } from "./timeline_validation";
 import type { PluginRegistry } from "./types/mattermost-webapp";
 
@@ -28,22 +28,29 @@ export function watchChannelEntry(
   let mayOpen = false;
   let openedAutomatically = false;
 
-  function check() {
+  function check(refresh = false) {
     const state = store.getState();
     const { teams, channels, users } = state.entities;
     const channel = channels.channels?.[channels.currentChannelId];
     const team = teams.teams?.[teams.currentTeamId];
     const path = window.location.pathname.replace(/\/$/, "");
+    const teamPath = team && `${window.basename || ""}/${team.name}/`;
+    const route =
+      teamPath && path.startsWith(teamPath) ? path.slice(teamPath.length) : "";
+    // ChannelIdentifierRouter accepts a case-insensitive channel name and an
+    // optional post id; it removes the post id without leaving the channel.
+    const channelRoute = /^channels\/([a-z0-9_-]+)(?:\/[a-z0-9]{26})?$/i.exec(
+      route,
+    );
     const inChannel =
       !!team &&
       !!channel &&
       channel.team_id === team.id &&
-      path === `${window.basename || ""}/${team.name}/channels/${channel.name}`;
+      channelRoute?.[1].toLowerCase() === channel.name;
     const inDirect =
-      !!team &&
       !!channel &&
       (channel.type === "D" || channel.type === "G") &&
-      path.startsWith(`${window.basename || ""}/${team.name}/messages/`);
+      route.startsWith("messages/");
     const key =
       (inChannel || inDirect) && users.currentUserId
         ? `${users.currentUserId}:${team.id}:${channel.id}`
@@ -53,16 +60,17 @@ export function watchChannelEntry(
       openedAutomatically = false;
     if (visit === key) {
       if (!rhs.free) mayOpen = false;
-      return;
+      if (!refresh) return;
+    } else {
+      visit = key;
+      mayOpen = rhs.free;
+      if (openedAutomatically) {
+        openedAutomatically = false;
+        store.dispatch(sidebar.hideRHSPlugin);
+        mayOpen = sidebarState(store.getState()).free;
+      }
     }
-    visit = key;
     pending?.abort();
-    mayOpen = rhs.free;
-    if (openedAutomatically) {
-      openedAutomatically = false;
-      store.dispatch(sidebar.hideRHSPlugin);
-      mayOpen = sidebarState(store.getState()).free;
-    }
     if (!key || !channel || !team) return;
     const controller = new AbortController();
     pending = controller;
@@ -70,8 +78,9 @@ export function watchChannelEntry(
       team.id,
       channel.id,
       controller.signal,
-    )(store.dispatch).then((allowed) => {
+    )(store.dispatch, store.getState).then((allowed) => {
       if (
+        !refresh &&
         inChannel &&
         allowed &&
         !controller.signal.aborted &&
@@ -86,11 +95,14 @@ export function watchChannelEntry(
   }
 
   const unsubscribe = store.subscribe(check);
-  const unlisten = window.WebappUtils?.browserHistory?.listen(check);
+  const unlisten = window.WebappUtils?.browserHistory?.listen(() => check());
   check();
-  return () => {
-    pending?.abort();
-    unsubscribe();
-    unlisten?.();
+  return {
+    refresh: () => check(true),
+    stop: () => {
+      pending?.abort();
+      unsubscribe();
+      unlisten?.();
+    },
   };
 }

@@ -95,13 +95,17 @@ export default function TimelineEventList({
         </React.Fragment>
       ))}
       {!isOldestFirst && loadMoreButton}
-      {!isLoading && eventsCount === 0 && (
+      {loadState.kind === "ready" && eventsCount === 0 && (
         <div className="event-feed-empty" role="status">
           <span className="event-feed-empty__icon">
             <TimelineSignalIcon size={40} />
           </span>
-          <p className="event-feed-empty__title">{t("timeline.emptyTitle")}</p>
-          <p className="event-feed-empty__hint">{t("timeline.emptyHint")}</p>
+          <p className="event-feed-empty__title">
+            {t(emptyEndpoint ? "timeline.emptyTitle" : "timeline.noMatches")}
+          </p>
+          {emptyEndpoint && (
+            <p className="event-feed-empty__hint">{t("timeline.emptyHint")}</p>
+          )}
           {emptyEndpoint && (
             <code className="event-feed-empty__endpoint">{emptyEndpoint}</code>
           )}

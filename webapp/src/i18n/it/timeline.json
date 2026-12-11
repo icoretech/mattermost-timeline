@@ -1,6 +1,7 @@
 {
   "timeline.loading": "Caricamento degli eventi...",
   "timeline.emptyTitle": "Nessun evento",
+  "timeline.noMatches": "Nessun evento corrispondente",
   "timeline.emptyHint": "Invia un webhook a questo team o canale: i nuovi eventi appariranno qui automaticamente.",
   "timeline.loadOlder": "Carica eventi precedenti",
   "timeline.active": "Attivi",

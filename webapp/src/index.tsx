@@ -3,14 +3,14 @@ import React from "react";
 import { FormattedMessage } from "react-intl";
 import type { Reducer, Store } from "redux";
 import {
-  hydratePopoutState,
   markEventsRead,
   parseNewEventWebSocket,
   parseReactionWebSocket,
   parseUpdatedEventWebSocket,
+  RECONNECT,
   receivedUnreadEvents,
+  removedEvent,
   setCurrentUserId,
-  setViewContext,
 } from "./actions";
 import { watchChannelEntry } from "./channel_entry";
 import { registerLocalizedAdminSettings } from "./components/admin_settings_registration";
@@ -20,67 +20,54 @@ import { TimelineTitle } from "./components/timeline_title";
 import { getTranslations, messageDescriptor } from "./i18n";
 import manifest from "./manifest";
 import reducer from "./reducer";
-import { getPluginState } from "./selectors";
-import {
-  isEventFeedState,
-  isRecord,
-  isStringArray,
-} from "./timeline_validation";
+import { isRecord, isStringArray } from "./timeline_validation";
 import type { PluginRegistry } from "./types/mattermost-webapp";
 import type {
-  HydratableEventFeedState,
   NewEventWebSocketMessage,
   ReactionUpdatedWebSocketMessage,
 } from "./types/timeline";
 
-const REQUEST_POPOUT_STATE = "GET_TIMELINE_POPOUT_STATE";
-const SEND_POPOUT_STATE = "SEND_TIMELINE_POPOUT_STATE";
 const MARK_POPOUT_CONTEXT_READ = "TIMELINE_MARK_CONTEXT_READ";
-
-type EventFeedPopoutPayload = {
-  teamId: string;
-  channelId: string;
-  currentUserId: string;
-  pluginState?: HydratableEventFeedState;
-};
 
 type MarkPopoutContextReadPayload = {
   teamId: string;
   eventIds: string[];
+  seenAt?: Record<string, number>;
 };
-
-function isEventFeedPopoutPayload(
-  value: unknown,
-): value is EventFeedPopoutPayload {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-
-  const payload = value as Record<string, unknown>;
-
-  return (
-    typeof payload.teamId === "string" &&
-    typeof payload.channelId === "string" &&
-    typeof payload.currentUserId === "string" &&
-    (payload.pluginState === undefined || isEventFeedState(payload.pluginState))
-  );
-}
 
 function isMarkPopoutContextReadPayload(
   value: unknown,
 ): value is MarkPopoutContextReadPayload {
+  if (
+    !isRecord(value) ||
+    typeof value.teamId !== "string" ||
+    !value.teamId ||
+    !isStringArray(value.eventIds)
+  )
+    return false;
+  if (value.seenAt === undefined) return true;
+  const ids = new Set(value.eventIds);
   return (
-    isRecord(value) &&
-    typeof value.teamId === "string" &&
-    isStringArray(value.eventIds)
+    isRecord(value.seenAt) &&
+    Object.entries(value.seenAt).every(
+      ([id, timestamp]) =>
+        ids.has(id) &&
+        typeof timestamp === "number" &&
+        Number.isFinite(timestamp) &&
+        timestamp > 0,
+    )
   );
 }
 
 export default class Plugin {
   private stopWatching?: () => void;
+  private stopWatchingUser?: () => void;
+  private removeReconnectHandler?: () => void;
 
   public uninitialize() {
     this.stopWatching?.();
+    this.stopWatchingUser?.();
+    this.removeReconnectHandler?.();
   }
 
   public initialize(registry: PluginRegistry, store: Store<GlobalState>) {
@@ -88,71 +75,37 @@ export default class Plugin {
     registry.registerReducer(reducer as Reducer);
     registerLocalizedAdminSettings(registry);
 
-    const currentUserId = store.getState().entities.users.currentUserId || "";
-    if (currentUserId) {
-      store.dispatch(setCurrentUserId(currentUserId));
-    }
-
-    if (registry.registerRHSPluginPopoutListener) {
-      registry.registerRHSPluginPopoutListener(
-        manifest.id,
-        (_teamName, _channelName, listeners) => {
-          listeners.onMessageFromPopout((channel, payload) => {
-            if (channel === MARK_POPOUT_CONTEXT_READ) {
-              if (isMarkPopoutContextReadPayload(payload)) {
-                store.dispatch(
-                  markEventsRead(payload.teamId, payload.eventIds),
-                );
-              }
-              return;
-            }
-
-            if (channel !== REQUEST_POPOUT_STATE) {
-              return;
-            }
-
-            const state = store.getState();
-            listeners.sendToPopout(SEND_POPOUT_STATE, {
-              teamId: state.entities.teams.currentTeamId || "",
-              channelId: state.entities.channels.currentChannelId || "",
-              currentUserId: state.entities.users.currentUserId || "",
-              pluginState: getPluginState(state),
-            } satisfies EventFeedPopoutPayload);
-          });
-        },
-      );
-
-      if (window.WebappUtils?.popouts?.isPopoutWindow()) {
-        window.WebappUtils.popouts.onMessageFromParent(
-          (channel: string, payload?: unknown) => {
-            if (
-              channel !== SEND_POPOUT_STATE ||
-              !isEventFeedPopoutPayload(payload)
-            ) {
-              return;
-            }
-
-            store.dispatch(setViewContext(payload.teamId, payload.channelId));
-
-            if (payload.pluginState) {
-              store.dispatch(
-                hydratePopoutState(
-                  payload.pluginState,
-                  payload.teamId,
-                  payload.channelId,
-                ),
-              );
-            }
-
-            if (payload.currentUserId) {
-              store.dispatch(setCurrentUserId(payload.currentUserId));
-            }
-          },
-        );
-
-        window.WebappUtils.popouts.sendToParent(REQUEST_POPOUT_STATE);
+    let lastUserId = "";
+    const syncUser = () => {
+      const currentUserId = store.getState().entities.users.currentUserId;
+      if (currentUserId !== lastUserId) {
+        lastUserId = currentUserId;
+        store.dispatch(setCurrentUserId(currentUserId));
       }
-    }
+    };
+    this.stopWatchingUser = store.subscribe(syncUser);
+    syncUser();
+
+    registry.registerRHSPluginPopoutListener?.(
+      manifest.id,
+      (teamName, _channelName, listeners) => {
+        // A blocked browser popup returns an empty listener set. Each opened
+        // window loads its own feed using Mattermost's selected team/channel.
+        listeners.onMessageFromPopout?.((channel, payload) => {
+          if (
+            channel !== MARK_POPOUT_CONTEXT_READ ||
+            !isMarkPopoutContextReadPayload(payload)
+          )
+            return;
+          const team = store.getState().entities.teams.teams[payload.teamId];
+          if (team?.name === teamName) {
+            store.dispatch(
+              markEventsRead(payload.teamId, payload.eventIds, payload.seenAt),
+            );
+          }
+        });
+      },
+    );
 
     const sidebar = registry.registerRightHandSidebarComponent(
       RHSView,
@@ -160,8 +113,18 @@ export default class Plugin {
     );
 
     if (!window.WebappUtils?.popouts?.isPopoutWindow()) {
-      this.stopWatching = watchChannelEntry(store, sidebar);
+      const watcher = watchChannelEntry(store, sidebar);
+      this.stopWatching = watcher.stop;
+      registry.registerReconnectHandler(() => {
+        store.dispatch({ type: RECONNECT });
+        watcher.refresh();
+      });
+    } else {
+      registry.registerReconnectHandler(() =>
+        store.dispatch({ type: RECONNECT }),
+      );
     }
+    this.removeReconnectHandler = () => registry.unregisterReconnectHandler();
     registry.registerChannelHeaderButtonAction(
       Icon,
       () => store.dispatch(sidebar.toggleRHSPlugin),
@@ -187,6 +150,23 @@ export default class Plugin {
         if (action) {
           store.dispatch(action);
           store.dispatch(receivedUnreadEvents([action.event]));
+        }
+      },
+    );
+
+    registry.registerWebSocketEventHandler(
+      `custom_${manifest.id}_removed_event`,
+      ({ data }) => {
+        if (
+          typeof data?.event_id === "string" &&
+          data.event_id &&
+          typeof data.team_id === "string" &&
+          data.team_id &&
+          typeof data.channel_id === "string"
+        ) {
+          store.dispatch(
+            removedEvent(data.team_id, data.event_id, data.channel_id),
+          );
         }
       },
     );

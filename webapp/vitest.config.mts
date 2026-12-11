@@ -11,7 +11,7 @@ export default defineConfig({
     globals: true,
     environment: "jsdom",
     css: false,
-    setupFiles: [],
+    setupFiles: [resolve(configDir, "src/test_setup.ts")],
   },
   resolve: {
     alias: {

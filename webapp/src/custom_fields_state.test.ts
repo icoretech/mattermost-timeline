@@ -1,10 +1,5 @@
-import {
-  HYDRATE_POPOUT_STATE,
-  RECEIVED_EVENTS,
-  RECEIVED_UPDATED_EVENT,
-} from "./actions";
+import { RECEIVED_EVENTS, RECEIVED_UPDATED_EVENT } from "./actions";
 import reducer from "./reducer";
-import { isEventFeedState } from "./timeline_validation";
 import type { EventEntry } from "./types/timeline";
 
 const event: EventEntry = {
@@ -22,6 +17,7 @@ describe("custom fields in event state", () => {
     const state = reducer(undefined, {
       type: RECEIVED_EVENTS,
       events: [event],
+      teamId: event.team_id,
       total: 1,
     });
     const updatedEvent: EventEntry = {
@@ -42,6 +38,7 @@ describe("custom fields in event state", () => {
     const state = reducer(undefined, {
       type: RECEIVED_EVENTS,
       events: [event],
+      teamId: event.team_id,
       total: 1,
     });
     const updatedEvent: EventEntry = { ...event, custom_fields: undefined };
@@ -53,24 +50,5 @@ describe("custom fields in event state", () => {
 
     expect(updated.events).toEqual([updatedEvent]);
     expect(updated.events[0].custom_fields).toBeUndefined();
-  });
-
-  it("validates and hydrates scalar fields in popout state", () => {
-    const state = reducer(undefined, {
-      type: RECEIVED_EVENTS,
-      events: [event],
-      total: 1,
-    });
-
-    const hydrated = reducer(undefined, {
-      type: HYDRATE_POPOUT_STATE,
-      hydratedState: state,
-      teamId: event.team_id,
-      channelId: "",
-    });
-
-    expect(isEventFeedState(state)).toBe(true);
-    expect(hydrated.events).toEqual([event]);
-    expect(hydrated.viewTeamId).toBe(event.team_id);
   });
 });

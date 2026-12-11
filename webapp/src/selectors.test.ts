@@ -48,12 +48,12 @@ describe("selectors", () => {
       expect(getCurrentTeamId(state)).toBe("");
     });
 
-    it("falls back to hydrated plugin team id", () => {
+    it("does not reuse the previous feed when Mattermost clears its team", () => {
       const state = {
         entities: { teams: { currentTeamId: "" } },
         "plugins-ch.icorete.mattermost-timeline": { viewTeamId: "team123" },
       } as unknown as GlobalState;
-      expect(getCurrentTeamId(state)).toBe("team123");
+      expect(getCurrentTeamId(state)).toBe("");
     });
   });
 
@@ -65,14 +65,14 @@ describe("selectors", () => {
       expect(getCurrentChannelId(state)).toBe("channel123");
     });
 
-    it("falls back to hydrated plugin channel id", () => {
+    it("does not reuse the previous feed when Mattermost clears its channel", () => {
       const state = {
         entities: { channels: { currentChannelId: "" } },
         "plugins-ch.icorete.mattermost-timeline": {
           viewChannelId: "channel123",
         },
       } as unknown as GlobalState;
-      expect(getCurrentChannelId(state)).toBe("channel123");
+      expect(getCurrentChannelId(state)).toBe("");
     });
   });
 
@@ -93,9 +93,9 @@ describe("selectors", () => {
         },
         "plugins-ch.icorete.mattermost-timeline": {
           unreadEventIdsByContext: {
-            "team-1:channel-1": ["channel-event", "shared"],
-            "team-1:_global": ["global-event", "shared"],
-            "team-1:channel-2": ["other-channel"],
+            "team-1:channel-1": { "channel-event": 1, shared: 1 },
+            "team-1:_global": { "global-event": 1, shared: 1 },
+            "team-1:channel-2": { "other-channel": 1 },
           },
         },
       } as unknown as GlobalState;
@@ -120,13 +120,13 @@ describe("selectors", () => {
         "plugins-ch.icorete.mattermost-timeline": {
           currentUserId: "hydrated-user",
           unreadEventIdsByContext: {
-            "team-1:_global": ["global-event"],
+            "team-1:_global": { "global-event": 1 },
           },
         },
       } as unknown as GlobalState;
 
       expect(getCurrentTimelineUnreadEventIds(state)).toEqual(["global-event"]);
-      expect(getCurrentUserId(state)).toBe("hydrated-user");
+      expect(getCurrentUserId(state)).toBe("");
     });
   });
   describe("timestamp display preferences", () => {

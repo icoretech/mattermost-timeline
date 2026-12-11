@@ -315,20 +315,28 @@ describe("TimelineEntry", () => {
     ).toEqual(["resolved"]);
   });
 
-  it("keeps unknown event types readable while using the generic fallback icon", () => {
-    const container = queryStaticTimelineEntry({
-      id: "event-1",
-      team_id: "team-1",
-      timestamp: Date.UTC(2026, 5, 25, 5, 0),
-      title: "custom event",
-      event_type: "custom_deploy",
-    });
+  it.each([
+    ["custom_deploy", "custom deploy"],
+    ["constructor", "constructor"],
+  ])(
+    "renders the custom event type %s using the generic icon",
+    (eventType, label) => {
+      const container = queryStaticTimelineEntry({
+        id: "event-1",
+        team_id: "team-1",
+        timestamp: Date.UTC(2026, 5, 25, 5, 0),
+        title: "custom event",
+        event_type: eventType,
+      });
 
-    expect(container.querySelector(".timeline-entry__type")?.textContent).toBe(
-      "custom deploy",
-    );
-    expect(container.querySelector(".timeline-entry__dot svg")).not.toBeNull();
-  });
+      expect(
+        container.querySelector(".timeline-entry__type")?.textContent,
+      ).toBe(label);
+      expect(
+        container.querySelector(".timeline-entry__dot svg"),
+      ).not.toBeNull();
+    },
+  );
 });
 
 describe("timeline event activity helpers", () => {

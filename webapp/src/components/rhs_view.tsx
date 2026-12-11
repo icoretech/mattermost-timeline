@@ -1,18 +1,18 @@
 import type { GlobalState } from "@mattermost/types/store";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { useDispatch, useSelector, useStore } from "react-redux";
+import { shallowEqual, useDispatch, useSelector, useStore } from "react-redux";
 import type { Dispatch } from "redux";
 import {
   addReaction,
   clearNewEventFlag,
   clearUpdatedEventFlag,
   type EventFeedThunk,
-  fetchEvents,
   fetchReactionUsers,
   removeReaction,
   SET_ERROR,
 } from "../actions";
 import { useMessages } from "../i18n";
+import { pluginURL } from "../plugin_url";
 import {
   getCurrentChannelId,
   getCurrentTeamId,
@@ -21,7 +21,7 @@ import {
   getTimestampDisplayPreferences,
 } from "../selectors";
 import { errorKey } from "../timeline_errors";
-import type { TimelineUser } from "../types/timeline";
+import type { EventEntry, TimelineUser } from "../types/timeline";
 import { useTimelineEventGroups } from "./timeline_event_groups";
 import TimelineEventList from "./timeline_event_list";
 import { useTimelineFetch } from "./timeline_fetch";
@@ -35,6 +35,8 @@ import "../styles/timeline.scss";
 // Mattermost host store supports thunk dispatch
 type AppDispatch = Dispatch &
   ((thunk: EventFeedThunk<unknown>) => Promise<unknown> | unknown);
+
+const emptyEvents: EventEntry[] = [];
 
 const MARK_POPOUT_CONTEXT_READ = "TIMELINE_MARK_CONTEXT_READ";
 
@@ -69,22 +71,32 @@ const RHSView: React.FC = () => {
   const store = useStore<GlobalState>();
   const currentTeamId = useSelector(getCurrentTeamId);
   const currentChannelId = useSelector(getCurrentChannelId);
-  const currentUnreadEventIds = useSelector(getCurrentTimelineUnreadEventIds);
+  const currentUnreadEventIds = useSelector(
+    getCurrentTimelineUnreadEventIds,
+    shallowEqual,
+  );
   const {
-    events = [],
+    events: loadedEvents = emptyEvents,
     isLoading = false,
     error = null,
     newEventIds = [],
     updatedEventIds = [],
     websocketRevision = 0,
+    reconnectRevision = 0,
     total = 0,
     timelineOrder = "oldest_first",
     enableReactions = true,
     viewTeamId = "",
     viewChannelId = "",
   } = useSelector(getPluginState) || {};
+  // Never paint or mark the previous channel’s rows during the render before effect cleanup.
+  const events =
+    viewTeamId === currentTeamId && viewChannelId === currentChannelId
+      ? loadedEvents
+      : emptyEvents;
   const timestampDisplayPreferences = useSelector(
     getTimestampDisplayPreferences,
+    shallowEqual,
   );
 
   const isOldestFirst = timelineOrder === "oldest_first";
@@ -104,17 +116,18 @@ const RHSView: React.FC = () => {
     };
   }, [viewTeamId, viewChannelId]);
 
-  const { groupedEvents, renderedEvents } = useTimelineEventGroups(
-    events,
-    isOldestFirst,
-  );
+  const { groupedEvents, renderedEvents, expiryRevision } =
+    useTimelineEventGroups(events, isOldestFirst);
 
-  useTimelineFetch({
+  const fetchNextPage = useTimelineFetch({
     currentChannelId,
     currentTeamId,
     dispatch,
     eventFilters,
-    eventRevision: hasActiveFilters ? websocketRevision : 0,
+    eventRevision:
+      reconnectRevision +
+      (hasActiveFilters ? websocketRevision : 0) +
+      (eventFilters.active ? expiryRevision : 0),
     filterSignature,
     initialScrolledContextRef,
     lastFilterSignatureRef,
@@ -133,7 +146,7 @@ const RHSView: React.FC = () => {
     viewTeamId,
   });
 
-  useTimelineReadTracking({
+  const pendingRead = useTimelineReadTracking({
     currentChannelId,
     currentTeamId,
     currentUnreadEventIds,
@@ -146,6 +159,13 @@ const RHSView: React.FC = () => {
     viewChannelId,
     viewTeamId,
   });
+
+  useEffect(() => {
+    // With CSS animations disabled no animationend event will clear the flags.
+    if (!prefersReducedMotion) return;
+    for (const id of newEventIds) dispatch(clearNewEventFlag(id));
+    for (const id of updatedEventIds) dispatch(clearUpdatedEventFlag(id));
+  }, [dispatch, prefersReducedMotion, newEventIds, updatedEventIds]);
 
   const handleAnimationEnd = useCallback(
     (eventId: string) => {
@@ -162,23 +182,8 @@ const RHSView: React.FC = () => {
   );
 
   const handleLoadMore = useCallback(() => {
-    if (currentTeamId && events.length < total) {
-      dispatch(
-        fetchEvents(currentTeamId, {
-          offset: events.length,
-          channelId: currentChannelId || undefined,
-          filters: eventFilters,
-        }),
-      );
-    }
-  }, [
-    dispatch,
-    currentTeamId,
-    currentChannelId,
-    events.length,
-    total,
-    eventFilters,
-  ]);
+    void fetchNextPage(pendingRead.current);
+  }, [fetchNextPage, pendingRead]);
 
   const getUser = useCallback(
     (userId: string): TimelineUser | undefined => {
@@ -190,6 +195,7 @@ const RHSView: React.FC = () => {
 
   const handleReactionMutationFailure = useCallback(
     (error: unknown) => {
+      if (error instanceof DOMException && error.name === "AbortError") return;
       const message = errorKey(error, "error.reaction");
       console.error("Event Feed: failed to update reaction", error);
       dispatch({ type: SET_ERROR, error: message });
@@ -242,11 +248,7 @@ const RHSView: React.FC = () => {
         filterState={filterState}
       />
       <TimelineEventList
-        emptyEndpoint={
-          hasActiveFilters
-            ? undefined
-            : "/plugins/ch.icorete.mattermost-timeline/webhook"
-        }
+        emptyEndpoint={hasActiveFilters ? undefined : pluginURL("/webhook")}
         eventsCount={events.length}
         getUser={getUser}
         groupedEvents={groupedEvents}

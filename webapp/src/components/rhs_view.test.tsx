@@ -11,15 +11,16 @@ import {
 import { vi } from "vitest";
 import {
   CLEAR_EVENTS,
+  CLEAR_NEW_EVENT_FLAG,
   type EventFeedAction,
   MARK_EVENTS_READ,
+  RECEIVED_EVENTS,
   receivedUpdatedEvent,
   SET_ERROR,
 } from "../actions";
 import manifest from "../manifest";
 import reducer from "../reducer";
 import { withIntl } from "../test_utils";
-import { isEventFeedState } from "../timeline_validation";
 import type { EventEntry, EventFeedState } from "../types/timeline";
 import RHSView from "./rhs_view";
 
@@ -158,6 +159,25 @@ function makeStore(state: TestState) {
   return { store, actions };
 }
 
+function makeReducingStore() {
+  const pluginKey = `plugins-${manifest.id}`;
+  const thunk: Middleware<Record<string, never>, TestState> =
+    (api) => (next) => (action) =>
+      typeof action === "function"
+        ? action(api.dispatch, api.getState)
+        : next(action);
+  return createStore(
+    (state: TestState = makeState(), action: EventFeedAction) => {
+      const pluginState = state[pluginKey];
+      return {
+        ...state,
+        [pluginKey]: reducer(pluginState as EventFeedState | undefined, action),
+      };
+    },
+    applyMiddleware(thunk),
+  );
+}
+
 async function renderRHS(state: TestState) {
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -193,6 +213,7 @@ describe("RHSView", () => {
     vi.unstubAllGlobals();
     document.body.replaceChildren();
     window.WebappUtils = undefined;
+    window.history.replaceState(null, "", "/");
   });
 
   it("performs an initial channel-scoped fetch", async () => {
@@ -429,25 +450,7 @@ describe("RHSView", () => {
           }),
         ),
     );
-    const pluginKey = `plugins-${manifest.id}`;
-    const thunk: Middleware<Record<string, never>, TestState> =
-      (api) => (next) => (action) =>
-        typeof action === "function"
-          ? action(api.dispatch, api.getState)
-          : next(action);
-    const store = createStore(
-      (state: TestState = makeState(), action: EventFeedAction) => {
-        const pluginState = state[pluginKey];
-        return {
-          ...state,
-          [pluginKey]: reducer(
-            isEventFeedState(pluginState) ? pluginState : undefined,
-            action,
-          ),
-        };
-      },
-      applyMiddleware(thunk),
-    );
+    const store = makeReducingStore();
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -491,6 +494,83 @@ describe("RHSView", () => {
     );
     expect(eventTitles(container)).toEqual([]);
     await cleanup(root, container);
+  });
+
+  it("loads every unread page as acknowledgements shrink the server result set", async () => {
+    // The normal feed starts with read events. Only changing to Unread
+    // starts acknowledgement of the older five unread rows.
+    const all = ["read1", "read2", "u1", "u2", "u3", "u4", "u5"].map(makeEvent);
+    const unread = new Set(all.slice(2).map((event) => event.id));
+    const firstRead = Promise.withResolvers<void>();
+    const unreadOffsets: number[] = [];
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname.endsWith("/events/read")) {
+        const { event_ids, seen_at } = JSON.parse(String(init?.body));
+        if (event_ids.includes("u1")) await firstRead.promise;
+        for (const id of event_ids) unread.delete(id);
+        return Response.json({ version: 1, seen_events: seen_at });
+      }
+      const unreadOnly = url.searchParams.get("unread") === "true";
+      const rows = unreadOnly
+        ? all.filter((event) => unread.has(event.id))
+        : all;
+      const offset = Number(url.searchParams.get("offset"));
+      if (unreadOnly) unreadOffsets.push(offset);
+      const events = rows.slice(offset, offset + 2);
+      return Response.json({
+        events,
+        unread_events: events.filter((event) => unread.has(event.id)),
+        total: rows.length,
+        timeline_order: "newest_first",
+      });
+    });
+    const store = makeReducingStore();
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(<Provider store={store}>{withIntl(<RHSView />)}</Provider>),
+      );
+      await act(async () =>
+        container
+          .querySelector<HTMLButtonElement>(".event-feed-filter-toggle")
+          ?.click(),
+      );
+      await act(async () =>
+        Array.from(
+          container.querySelectorAll<HTMLButtonElement>(
+            ".event-feed-filter-chip",
+          ),
+        )
+          .find((button) => button.textContent === "Unread")
+          ?.click(),
+      );
+      expect(eventTitles(container)).toEqual(
+        all.slice(2, 4).map((event) => event.title),
+      );
+      const loadNext = async () => {
+        const button = container.querySelector<HTMLButtonElement>(
+          ".event-feed-load-more",
+        );
+        if (!button) throw new Error("Missing next unread page");
+        await act(async () => button.click());
+      };
+      await loadNext();
+      expect(unreadOffsets).toEqual([0]);
+      await act(async () => firstRead.resolve());
+      expect(unreadOffsets).toEqual([0, 0]);
+      expect([...unread]).toEqual(["u5"]);
+      await loadNext();
+      expect(eventTitles(container)).toEqual(
+        all.slice(2).map((event) => event.title),
+      );
+      expect(unread.size).toBe(0);
+      expect(container.querySelector(".event-feed-load-more")).toBeNull();
+    } finally {
+      await cleanup(root, container);
+    }
   });
 
   it("clears stale events and refetches offset zero when filters change", async () => {
@@ -666,6 +746,7 @@ describe("RHSView", () => {
     });
     const { actions, container, root } = await renderRHS(state);
 
+    expect(eventTitles(container)).toEqual([]);
     expect(actions[0]).toEqual({ type: CLEAR_EVENTS });
     expect(vi.mocked(globalThis.fetch).mock.calls[0][0]).toContain(
       "team_id=team-2",
@@ -698,6 +779,50 @@ describe("RHSView", () => {
     expect(loadMoreURL).toContain("offset=2");
     expect(loadMoreURL).toContain("channel_id=channel-1");
 
+    await cleanup(root, container);
+  });
+
+  it("drops a pending older page when changing search filters", async () => {
+    let complete: ((value: Response) => void) | undefined;
+    vi.mocked(globalThis.fetch).mockImplementation(async (input) => {
+      if (
+        new URL(String(input), "http://localhost").searchParams.get(
+          "offset",
+        ) === "1"
+      ) {
+        return new Promise<Response>((resolve) => {
+          complete = resolve;
+        });
+      }
+      return Response.json({ events: [], total: 0 });
+    });
+    const { actions, container, root } = await renderRHS(
+      makeState({
+        pluginState: makePluginState({
+          events: [makeEvent("first")],
+          total: 2,
+        }),
+      }),
+    );
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>(".event-feed-load-more")
+        ?.click(),
+    );
+    if (!complete) throw Error("Older page request missing");
+    await act(async () =>
+      changeInputValue(
+        container.querySelector('input[aria-label="Search timeline events"]'),
+        "different",
+      ),
+    );
+    actions.length = 0;
+    await act(async () =>
+      complete?.(Response.json({ events: [makeEvent("stale")], total: 2 })),
+    );
+    expect(actions).not.toContainEqual(
+      expect.objectContaining({ type: RECEIVED_EVENTS, append: true }),
+    );
     await cleanup(root, container);
   });
 
@@ -805,7 +930,7 @@ describe("RHSView", () => {
         total: 1,
         viewTeamId: "team-1",
         viewChannelId: "channel-1",
-        unreadEventIdsByContext: { "team-1:channel-1": ["e1"] },
+        unreadEventIdsByContext: { "team-1:channel-1": { e1: 1000 } },
       }),
     });
 
@@ -823,6 +948,7 @@ describe("RHSView", () => {
           team_id: "team-1",
           channel_id: "channel-1",
           event_ids: ["e1"],
+          seen_at: { e1: 1000 },
         }),
       }),
     );
@@ -830,12 +956,20 @@ describe("RHSView", () => {
       type: MARK_EVENTS_READ,
       teamId: "team-1",
       eventIds: ["e1"],
+      seenAt: { e1: 1000 },
     });
 
     await cleanup(root, container);
   });
 
   it("sends popout read clears to the parent after local mark succeeds", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/_popout/rhs/example-org/plugin/${manifest.id}`,
+    );
+    vi.stubGlobal("opener", {});
+
     window.WebappUtils = {
       popouts: {
         isPopoutWindow: vi.fn(() => true),
@@ -868,7 +1002,7 @@ describe("RHSView", () => {
           total: 1,
           viewTeamId: "team-1",
           viewChannelId: "channel-1",
-          unreadEventIdsByContext: { "team-1:channel-1": ["e1"] },
+          unreadEventIdsByContext: { "team-1:channel-1": { e1: 1000 } },
         }),
       }),
     );
@@ -879,7 +1013,7 @@ describe("RHSView", () => {
 
     expect(window.WebappUtils.popouts?.sendToParent).toHaveBeenCalledWith(
       "TIMELINE_MARK_CONTEXT_READ",
-      { teamId: "team-1", eventIds: ["e1"] },
+      { teamId: "team-1", eventIds: ["e1"], seenAt: { e1: 1000 } },
     );
 
     await cleanup(root, container);
@@ -906,7 +1040,7 @@ describe("RHSView", () => {
           total: 1,
           viewTeamId: "team-1",
           viewChannelId: "channel-1",
-          unreadEventIdsByContext: { "team-1:channel-1": ["e1"] },
+          unreadEventIdsByContext: { "team-1:channel-1": { e1: 1000 } },
         }),
       }),
     );
@@ -919,6 +1053,7 @@ describe("RHSView", () => {
       type: MARK_EVENTS_READ,
       teamId: "team-1",
       eventIds: ["e1"],
+      seenAt: { e1: 1000 },
     });
     expect(consoleError).toHaveBeenCalledWith(
       "Event Feed: failed to mark events read",
@@ -958,11 +1093,11 @@ describe("RHSView", () => {
           viewTeamId: "team-1",
           viewChannelId: "channel-1",
           unreadEventIdsByContext: {
-            "team-1:channel-1": [
-              "hidden-by-filter",
-              "visible-active",
-              "visible-history",
-            ],
+            "team-1:channel-1": {
+              "hidden-by-filter": 1000,
+              "visible-active": 1000,
+              "visible-history": 1000,
+            },
           },
         }),
       }),
@@ -976,6 +1111,7 @@ describe("RHSView", () => {
           team_id: "team-1",
           channel_id: "channel-1",
           event_ids: ["visible-active", "visible-history"],
+          seen_at: { "visible-active": 1000, "visible-history": 1000 },
         }),
       }),
     );
@@ -983,6 +1119,7 @@ describe("RHSView", () => {
       type: MARK_EVENTS_READ,
       teamId: "team-1",
       eventIds: ["visible-active", "visible-history"],
+      seenAt: { "visible-active": 1000, "visible-history": 1000 },
     });
     expect(eventTitles(container)).toEqual([
       "event visible-active",
@@ -1019,6 +1156,7 @@ describe("RHSView", () => {
     expect(
       error.container.querySelector(".event-feed-error")?.getAttribute("role"),
     ).toBe("alert");
+    expect(error.container.querySelector(".event-feed-empty")).toBeNull();
     await cleanup(error.root, error.container);
 
     const empty = await renderRHS(makeState());
@@ -1050,7 +1188,7 @@ describe("RHSView", () => {
       value: scrollTo,
     });
 
-    const { container, root } = await renderRHS(
+    const { actions, container, root } = await renderRHS(
       makeState({
         pluginState: makePluginState({
           events: [makeEvent("e1")],
@@ -1061,6 +1199,10 @@ describe("RHSView", () => {
     );
     await flushEffects();
 
+    expect(actions).toContainEqual({
+      type: CLEAR_NEW_EVENT_FLAG,
+      eventId: "e1",
+    });
     expect(scrollTo).not.toHaveBeenCalled();
     expect(
       container.querySelector<HTMLDivElement>(".event-feed-list")?.scrollTop,

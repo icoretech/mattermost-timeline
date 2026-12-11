@@ -61,13 +61,14 @@ function setup() {
       ),
   );
   window.history.replaceState(null, "", "/team/channels/deploys");
-  const stop = watchChannelEntry(
+  const { stop, refresh } = watchChannelEntry(
     { ...store, getState: () => store.getState() as unknown as GlobalState },
     sidebar,
   );
   return {
     store,
     stop,
+    refresh,
     requests,
     rhs: () => store.getState().views.rhs,
     go: (channel: "A" | "B") => {
@@ -131,6 +132,46 @@ it("respects a thread opened and manually closed before the channel decision arr
     requests[0](true);
     await vi.waitFor(() => expect(applied).toHaveBeenCalledOnce());
     unsubscribe();
+    expect(rhs().isSidebarOpen).toBe(false);
+  } finally {
+    stop();
+  }
+});
+
+it("refreshes unread activity after reconnect without reopening a manually closed sidebar", async () => {
+  const { store, requests, refresh, rhs, stop } = setup();
+  try {
+    requests[0](true);
+    await vi.waitFor(() => expect(rhs().pluggableId).toBe(sidebar.id));
+    store.dispatch({ type: "HIDE" });
+    const applied = vi.fn();
+    const unsubscribe = store.subscribe(applied);
+    refresh();
+    requests[1](true);
+    await vi.waitFor(() => expect(applied).toHaveBeenCalledOnce());
+    expect(rhs().isSidebarOpen).toBe(false);
+    unsubscribe();
+  } finally {
+    stop();
+  }
+});
+
+it("treats a channel post permalink and its canonical URL as the same visit", async () => {
+  const { store, requests, rhs, stop } = setup();
+  try {
+    requests[0](true);
+    await vi.waitFor(() => expect(rhs().pluggableId).toBe(sidebar.id));
+    window.history.replaceState(
+      null,
+      "",
+      "/team/channels/DEPLOYS/abcdefghijklmnopqrstuvwxyz",
+    );
+    store.dispatch({ type: "ROUTE" });
+    expect(rhs().pluggableId).toBe(sidebar.id);
+    store.dispatch({ type: "HIDE" });
+    window.history.replaceState(null, "", "/team/channels/deploys");
+    store.dispatch({ type: "ROUTE" });
+    expect(requests).toHaveLength(1);
     expect(rhs().isSidebarOpen).toBe(false);
   } finally {
     stop();

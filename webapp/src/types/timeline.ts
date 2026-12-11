@@ -62,7 +62,7 @@ export type TimelineReadState = {
   seen_events: Record<string, number>;
 };
 
-export type TimelineUnreadState = Record<string, string[]>;
+export type TimelineUnreadState = Record<string, Record<string, number>>;
 
 export interface EventFeedState {
   events: EventEntry[];
@@ -72,6 +72,8 @@ export interface EventFeedState {
   newEventIds: string[];
   updatedEventIds: string[];
   websocketRevision?: number;
+  reconnectRevision?: number;
+  readRevision?: number;
   unreadEventIdsByContext: TimelineUnreadState;
   timelineOrder: "oldest_first" | "newest_first";
   enableReactions: boolean;
@@ -79,13 +81,6 @@ export interface EventFeedState {
   viewTeamId: string;
   viewChannelId: string;
 }
-
-export type HydratableEventFeedState = Omit<
-  EventFeedState,
-  "unreadEventIdsByContext"
-> & {
-  unreadEventIdsByContext?: TimelineUnreadState;
-};
 
 export type TimelineUser = Pick<
   UserProfile,
