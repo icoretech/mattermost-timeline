@@ -4,7 +4,6 @@ package main
 
 import (
 	"encoding/json"
-	"strings"
 
 	"github.com/mattermost/mattermost/server/public/model"
 )
@@ -13,7 +12,7 @@ var manifest *model.Manifest
 
 const manifestVersion = "3.0.0" // x-release-please-version
 
-var manifestStr = strings.Replace(`
+const manifestJSON = `
 {
   "id": "ch.icorete.mattermost-timeline",
   "name": "Mattermost Timeline",
@@ -22,7 +21,7 @@ var manifestStr = strings.Replace(`
   "support_url": "https://github.com/icoretech/mattermost-timeline/issues",
   "release_notes_url": "https://github.com/icoretech/mattermost-timeline/releases",
   "icon_path": "assets/icon.svg",
-  "version": "__RELEASE_PLEASE_VERSION__",
+  "version": "",
   "min_server_version": "7.0.0",
   "server": {
     "executables": {
@@ -145,8 +144,11 @@ var manifestStr = strings.Replace(`
     "sections": null
   }
 }
-`, "__RELEASE_PLEASE_VERSION__", manifestVersion, 1)
+`
 
 func init() {
-	_ = json.NewDecoder(strings.NewReader(manifestStr)).Decode(&manifest)
+	if err := json.Unmarshal([]byte(manifestJSON), &manifest); err != nil {
+		panic(err)
+	}
+	manifest.Version = manifestVersion
 }

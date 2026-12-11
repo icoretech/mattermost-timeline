@@ -3,7 +3,7 @@
 const manifestVersion = "3.0.0"; // x-release-please-version
 
 const manifest = JSON.parse(
-  `
+  String.raw`
 {
     "id": "ch.icorete.mattermost-timeline",
     "name": "Mattermost Timeline",
@@ -12,7 +12,7 @@ const manifest = JSON.parse(
     "support_url": "https://github.com/icoretech/mattermost-timeline/issues",
     "release_notes_url": "https://github.com/icoretech/mattermost-timeline/releases",
     "icon_path": "assets/icon.svg",
-    "version": "__RELEASE_PLEASE_VERSION__",
+    "version": "",
     "min_server_version": "7.0.0",
     "server": {
         "executables": {
@@ -135,7 +135,8 @@ const manifest = JSON.parse(
         "sections": null
     }
 }
-`.replace("__RELEASE_PLEASE_VERSION__", manifestVersion),
+`,
 );
+manifest.version = manifestVersion;
 
 export default manifest;
