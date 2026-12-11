@@ -179,3 +179,8 @@ cd server && go test -race ./...
 ```
 
 Run `cd webapp && npm run lint && npm run test && npm run build`, `make manifest-check`, and `make dist` when plugin code or packaging changed.
+
+
+## System Console token editor regression
+
+Run `node webapp/scripts/smoke-webhook-token-editor.mjs` with `MM_SERVICESETTINGS_SITEURL` pointing at an isolated loopback Mattermost deployment, `MM_ADMIN_USERNAME`, `MM_ADMIN_PASSWORD`, `CHROME_BIN` and optionally `MATTERMOST_DEV_TEAM` (defaults to `example-org`) and `TIMELINE_SMOKE_SCREENSHOT`. Install webapp dependencies and the plugin bundle first. This smoke requires an empty credential list, permits unsigned requests initially, and exercises the real System Console with a temporary secret. It creates a token, posts an event, checks the host's masked saved setting, reloads the editor, updates scope and requires signing with a blank password field, verifies the original sender and rejects a stale admin tab's save, then removes the fixture token. Never use a shared instance or print credentials.

@@ -1,0 +1,34 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: mattermost
+      POSTGRES_USER: mattermost
+      POSTGRES_PASSWORD: ${MM_SMOKE_DB_PASSWORD:?set a disposable database password}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mattermost"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
+  mattermost:
+    image: mattermost/mattermost-team-edition:12.1.1
+    platform: linux/amd64
+    ports:
+      - "127.0.0.1:${MM_SMOKE_PORT:-18066}:8065"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MM_SQLSETTINGS_DATASOURCE: postgres://mattermost:${MM_SMOKE_DB_PASSWORD}@db/mattermost?sslmode=disable
+      MM_SERVICESETTINGS_SITEURL: http://localhost:${MM_SMOKE_PORT:-18066}
+      MM_SERVICESETTINGS_EXPERIMENTALSTRICTCSRFENFORCEMENT: "true"
+      MM_SERVICESETTINGS_ENABLELOCALMODE: "true"
+      MM_PLUGINSETTINGS_ENABLEUPLOADS: "true"
+      MM_SERVICESETTINGS_ENABLEONBOARDINGFLOW: "false"
+      MM_TEAMSETTINGS_ENABLEOPENSERVER: "true"
+      MM_FILESETTINGS_MAXFILESIZE: "180000000"
+    healthcheck:
+      test: ["CMD", "/mattermost/bin/mmctl", "system", "status", "--local"]
+      interval: 3s
+      timeout: 2s
+      retries: 60

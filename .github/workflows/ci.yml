@@ -62,3 +62,21 @@ jobs:
           path: dist/*.tar.gz
           # Releases carry the signed bundles; CI copies only need to outlive a review.
           retention-days: 7
+
+      - name: Test saved webhook credentials in Mattermost System Console
+        env:
+          MM_SERVICESETTINGS_SITEURL: http://localhost:18066
+          MM_ADMIN_USERNAME: admin@example.com
+          MATTERMOST_DEV_TEAM: example-org
+          COMPOSE_FILE: docker-compose.smoke.yml
+          COMPOSE_PROJECT_NAME: timeline-ci
+        run: |
+          export MM_ADMIN_PASSWORD MM_SMOKE_DB_PASSWORD CHROME_BIN
+          MM_ADMIN_PASSWORD="Qa1!$(openssl rand -hex 18)"
+          MM_SMOKE_DB_PASSWORD=$(openssl rand -hex 18)
+          CHROME_BIN=$(command -v google-chrome)
+          trap 'docker compose down -v' EXIT
+          docker compose up -d --wait --wait-timeout 240
+          bash .agents/skills/mattermost-timeline-dev-smoke/scripts/bootstrap-dev-mattermost.sh
+          ./build/bin/pluginctl deploy "$(jq -r .id plugin.json)" dist/*.tar.gz
+          node webapp/scripts/smoke-webhook-token-editor.mjs
