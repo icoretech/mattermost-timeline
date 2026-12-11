@@ -208,7 +208,7 @@ X-Timeline-Signature: sha256=<hex-hmac>
 | `link`        | string  | no       | Legacy single-link field; prefer `links`                                  |
 | `team_id`     | string  | no       | Team ID or team name; can also be passed as `?team_id=`                   |
 | `channels`    | array   | no       | Channel names or IDs; omit for team-wide events                           |
-| `severity`    | string  | no       | Triage severity: `info`, `warning`, or `critical`                         |
+| `severity`    | string  | no       | Triage severity: `info`, `warning`, or `critical`; `""` clears it                         |
 | `status`      | string  | no       | Triage status: `open`, `running`, `success`, `failed`, `resolved`, or `closed`; `""` clears it |
 | `environment` | string  | no       | Short environment label, such as `production`, `staging`, or `test`       |
 | `expires_at`  | integer | no       | Unix millisecond timestamp used as presentation metadata only             |
