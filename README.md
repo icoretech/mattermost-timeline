@@ -423,7 +423,7 @@ Token changes use **Save tokens**. Other plugin settings use the page's **Save**
 
 ## Verify a release signature
 
-Release bundles include detached GPG signatures.
+Each release provides a plugin bundle and a detached GPG signature. To replace missing assets, run the **Release** workflow on `main` and supply the existing release tag. The workflow rebuilds that tag and verifies the bundle version and signature before uploading.
 
 ```bash
 curl -sL https://raw.githubusercontent.com/icoretech/mattermost-timeline/main/assets/signing-key.asc | gpg --import
