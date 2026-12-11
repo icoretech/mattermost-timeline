@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import React, { useEffect, useReducer, useRef, useState } from "react";
 import { type MessageKey, useMessages } from "../i18n";
 import adminMessages from "../i18n/en/admin.json";
 import {
@@ -16,7 +16,7 @@ type WebhookTokenValue = {
   secret: string;
   enabled: boolean;
   team: string;
-  channels: string[];
+  channels: string;
   require_signature: boolean;
 };
 
@@ -24,19 +24,6 @@ type WebhookTokensSettingProps = {
   value?: unknown;
   disabled?: boolean;
 };
-
-function isTokenRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function normalizeChannels(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((channel) => {
-    if (typeof channel !== "string") return [];
-    const trimmedChannel = channel.trim();
-    return trimmedChannel ? [trimmedChannel] : [];
-  });
-}
 
 function channelsFromInput(value: string): string[] {
   return value.split(/[\n,]/).flatMap((channel) => {
@@ -53,48 +40,6 @@ function createTokenRowId() {
   return `token-${rowId}`;
 }
 
-function normalizeToken(value: unknown): WebhookTokenValue {
-  const token = isTokenRecord(value) ? value : {};
-  return {
-    rowId: createTokenRowId(),
-    name: typeof token.name === "string" ? token.name.trim() : "",
-    secret: typeof token.secret === "string" ? token.secret.trim() : "",
-    enabled: typeof token.enabled === "boolean" ? token.enabled : true,
-    team: typeof token.team === "string" ? token.team.trim() : "",
-    channels: normalizeChannels(token.channels),
-    require_signature:
-      typeof token.require_signature === "boolean"
-        ? token.require_signature
-        : false,
-  };
-}
-
-function parseTokensValue(value: unknown): {
-  tokens: WebhookTokenValue[];
-  error: Notice;
-} {
-  const rawValue =
-    typeof value === "string" && value.trim() === "" ? "[]" : value;
-  try {
-    const parsed =
-      typeof rawValue === "string"
-        ? (JSON.parse(rawValue) as unknown)
-        : rawValue;
-    if (!Array.isArray(parsed)) {
-      return {
-        tokens: [],
-        error: { key: "admin.invalidArray" },
-      };
-    }
-    return { tokens: parsed.map(normalizeToken), error: "" };
-  } catch {
-    return {
-      tokens: [],
-      error: { key: "admin.invalidJSON" },
-    };
-  }
-}
-
 function tokenRowsFromSanitized(tokens: SanitizedWebhookToken[]) {
   return tokens.map((token) => ({
     rowId: createTokenRowId(),
@@ -102,7 +47,7 @@ function tokenRowsFromSanitized(tokens: SanitizedWebhookToken[]) {
     secret: "",
     enabled: token.enabled,
     team: token.team?.trim() || "",
-    channels: normalizeChannels(token.channels),
+    channels: (token.channels ?? []).join("\n"),
     require_signature: token.require_signature,
   }));
 }
@@ -113,10 +58,7 @@ function tokensForRequest(tokens: WebhookTokenValue[]) {
     secret: token.secret.trim(),
     enabled: token.enabled,
     team: token.team.trim(),
-    channels: token.channels.flatMap((channel) => {
-      const trimmedChannel = channel.trim();
-      return trimmedChannel ? [trimmedChannel] : [];
-    }),
+    channels: channelsFromInput(token.channels),
     require_signature: token.require_signature,
   }));
 }
@@ -157,11 +99,12 @@ const emptyToken = (): WebhookTokenValue => ({
   secret: "",
   enabled: true,
   team: "",
-  channels: [],
+  channels: "",
   require_signature: false,
 });
 
 type TokenEditorState = {
+  revision: string;
   tokens: WebhookTokenValue[];
   dirty: boolean;
   request: "idle" | "loading" | "saving";
@@ -171,7 +114,7 @@ type TokenEditorState = {
 };
 
 type TokenEditorAction =
-  | { type: "loaded" | "saved"; tokens: WebhookTokenValue[] }
+  | { type: "loaded" | "saved"; tokens: WebhookTokenValue[]; revision: string }
   | { type: "loadFailed" | "saveFailed"; error: Notice }
   | { type: "add"; token: WebhookTokenValue }
   | { type: "update"; rowId: string; updates: Partial<WebhookTokenValue> }
@@ -186,6 +129,7 @@ function tokenEditorReducer(
     case "loaded":
     case "saved":
       return {
+        revision: action.revision,
         tokens: action.tokens,
         dirty: false,
         request: "idle",
@@ -310,10 +254,10 @@ function WebhookTokenRow({
             disabled={disabled}
             placeholder={t("admin.channelsPlaceholder")}
             rows={2}
-            value={token.channels.join("\n")}
+            value={token.channels}
             onChange={(event) =>
               onChange({
-                channels: channelsFromInput(event.currentTarget.value),
+                channels: event.currentTarget.value,
               })
             }
           />
@@ -362,26 +306,6 @@ function WebhookTokenRow({
   );
 }
 
-export function WebhookTokensSetting({
-  value = "[]",
-  disabled = false,
-}: WebhookTokensSettingProps) {
-  const parsed = useMemo(() => parseTokensValue(value), [value]);
-  const savedValueKey = JSON.stringify({
-    tokens: tokensForRequest(parsed.tokens),
-    error: parsed.error,
-  });
-
-  return (
-    <WebhookTokensEditor
-      key={savedValueKey}
-      initialTokens={parsed.tokens}
-      parseError={parsed.error}
-      disabled={disabled}
-    />
-  );
-}
-
 function WebhookRequestHelp() {
   const { t } = useMessages();
   return (
@@ -408,35 +332,30 @@ function WebhookRequestHelp() {
   );
 }
 
-function useWebhookTokenEditor(
-  initialTokens: WebhookTokenValue[],
-  parseError: Notice,
-) {
+const tokenSettingsSaved = "timeline-token-settings-saved";
+const tokenSettingsEvents = new EventTarget();
+
+function useWebhookTokenEditor() {
   const requests = useRef<AbortController | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    requests.current = controller;
-    return () => controller.abort();
-  }, []);
-  const shouldLoadTokens = !parseError && initialTokens.length === 0;
   const [state, dispatch] = useReducer(tokenEditorReducer, {
-    tokens: initialTokens,
+    revision: "",
+    tokens: [],
     dirty: false,
-    request: shouldLoadTokens ? "loading" : "idle",
+    request: "loading",
     loadError: "",
     saveError: "",
     saveMessage: "",
   });
 
   useEffect(() => {
-    if (!shouldLoadTokens) return;
     const controller = new AbortController();
-
+    requests.current = controller;
     void fetchWebhookConfig(controller.signal).then(
       (data) => {
         if (controller.signal.aborted) return;
         dispatch({
           type: "loaded",
+          revision: data.revision,
           tokens: tokenRowsFromSanitized(data.tokens),
         });
       },
@@ -451,21 +370,35 @@ function useWebhookTokenEditor(
     return () => {
       controller.abort();
     };
-  }, [shouldLoadTokens]);
+  }, []);
 
   const savingRef = useRef(false);
   const saveTokens = async () => {
-    if (savingRef.current) return;
+    if (
+      savingRef.current ||
+      state.loadError ||
+      state.request !== "idle" ||
+      !state.dirty
+    )
+      return;
     const signal = requests.current?.signal;
     savingRef.current = true;
     dispatch({ type: "saveStarted" });
     try {
       const data = await updateWebhookTokens(
         tokensForRequest(state.tokens),
+        state.revision,
         signal,
       );
       if (signal?.aborted) return;
-      dispatch({ type: "saved", tokens: tokenRowsFromSanitized(data.tokens) });
+      tokenSettingsEvents.dispatchEvent(
+        new CustomEvent(tokenSettingsSaved, { detail: data }),
+      );
+      dispatch({
+        type: "saved",
+        revision: data.revision,
+        tokens: tokenRowsFromSanitized(data.tokens),
+      });
     } catch (error) {
       if (signal?.aborted) return;
       dispatch({
@@ -543,25 +476,18 @@ function TokenEditorMessage({
   );
 }
 
-function WebhookTokensEditor({
-  initialTokens,
-  parseError,
-  disabled,
-}: {
-  initialTokens: WebhookTokenValue[];
-  parseError: Notice;
-  disabled: boolean;
-}) {
+// The host supplies a masked value for this secret setting. Always obtain
+// editable metadata from the system-admin endpoint, never from that value.
+export function WebhookTokensSetting({
+  disabled = false,
+}: WebhookTokensSettingProps) {
   const { t, locale } = useMessages();
-  const { state, dispatch, saveTokens } = useWebhookTokenEditor(
-    initialTokens,
-    parseError,
-  );
+  const { state, dispatch, saveTokens } = useWebhookTokenEditor();
   const { tokens, dirty, loadError, saveError, saveMessage } = state;
   const isLoading = state.request === "loading";
   const isSaving = state.request === "saving";
   const controlsDisabled =
-    disabled || Boolean(parseError) || isLoading || isSaving;
+    disabled || Boolean(loadError) || isLoading || isSaving;
 
   return (
     <div className="timeline-token-settings" lang={locale}>
@@ -572,7 +498,7 @@ function WebhookTokensEditor({
         kind="message"
         message={isLoading ? { key: "admin.loadingTokens" } : ""}
       />
-      <TokenEditorMessage kind="error" message={parseError || loadError} />
+      <TokenEditorMessage kind="error" message={loadError} />
       <div className="timeline-token-settings__rows">
         {tokens.map((token, index) => (
           <WebhookTokenRow
@@ -587,7 +513,7 @@ function WebhookTokensEditor({
           />
         ))}
       </div>
-      {tokens.length === 0 && !parseError && !isLoading && (
+      {tokens.length === 0 && !loadError && !isLoading && (
         <div className="timeline-token-settings__empty">
           {t("admin.noTokens")}
         </div>
@@ -627,18 +553,30 @@ export default function AdminSettings() {
   useEffect(() => {
     const controller = new AbortController();
     requests.current = controller;
-    void fetchWebhookConfig(controller.signal).then(
+    const load = new AbortController();
+    const update = (event: Event) => {
+      if (!(event instanceof CustomEvent)) return;
+      load.abort();
+      setLoadState({ kind: "ready", config: event.detail });
+      setError("");
+    };
+    tokenSettingsEvents.addEventListener(tokenSettingsSaved, update);
+    void fetchWebhookConfig(load.signal).then(
       (config) => {
-        if (!controller.signal.aborted) setLoadState({ kind: "ready", config });
+        if (!load.signal.aborted) setLoadState({ kind: "ready", config });
       },
       (loadError: unknown) => {
-        if (!controller.signal.aborted) {
+        if (!load.signal.aborted) {
           setError(messageFromError(loadError, "admin.loadConfigFailed"));
           setLoadState({ kind: "failed" });
         }
       },
     );
-    return () => controller.abort();
+    return () => {
+      tokenSettingsEvents.removeEventListener(tokenSettingsSaved, update);
+      load.abort();
+      controller.abort();
+    };
   }, []);
 
   const copyPath = async (path: string) => {
@@ -647,7 +585,10 @@ export default function AdminSettings() {
     setMessage("");
     try {
       if (!navigator.clipboard) throw new Error("Clipboard unavailable");
-      const url = new URL(path, window.location.origin);
+      const url = new URL(
+        `${(window.basename || "").replace(/\/$/, "")}${path}`,
+        window.location.origin,
+      );
       await navigator.clipboard.writeText(url.toString());
       if (signal?.aborted) return;
       setMessage({ key: "admin.copied" });

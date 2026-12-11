@@ -5,6 +5,9 @@ import { vi } from "vitest";
 import manifest from "../manifest";
 import { withIntl } from "../test_utils";
 
+beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
+afterEach(() => vi.unstubAllGlobals());
+
 function renderIntl(root: Root, children: React.ReactNode) {
   root.render(withIntl(children));
 }
@@ -106,6 +109,7 @@ function mockWebhookConfigResponse(
     ok: true,
     json: () =>
       Promise.resolve({
+        revision: "loaded-revision",
         legacy_secret_configured: false,
         require_signed_webhooks: requireSignedWebhooks,
         tokens,
@@ -133,15 +137,22 @@ describe("WebhookTokensSetting", () => {
     const value = JSON.stringify([
       { name: "sample-token", secret: "sample-secret" },
     ]);
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      mockTextResponse(
-        false,
-        JSON.stringify({
-          code: "token_name_duplicate",
-          params: { name: "edited-token" },
-        }),
-      ),
-    );
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockWebhookConfigResponse([
+          { name: "sample-token", enabled: true, require_signature: false },
+        ]),
+      )
+      .mockResolvedValue(
+        mockTextResponse(
+          false,
+          JSON.stringify({
+            code: "token_name_duplicate",
+            params: { name: "edited-token" },
+          }),
+        ),
+      );
     const { container, root } = await renderWebhookTokensSetting({ value });
     await act(async () => {
       changeInputValue(tokenInput(container, "Token 1 name"), "edited-token");
@@ -164,13 +175,20 @@ describe("WebhookTokensSetting", () => {
     expect(
       container.querySelector<HTMLInputElement>('input[type="text"]')?.value,
     ).toBe("edited-token");
-    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
     await cleanup(root, container);
   });
 
   it("cancels a pending token save when the editor unmounts", async () => {
     const pending = Promise.withResolvers<Response>();
-    globalThis.fetch = vi.fn().mockReturnValue(pending.promise);
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockWebhookConfigResponse([
+          { name: "sample-token", enabled: true, require_signature: false },
+        ]),
+      )
+      .mockReturnValue(pending.promise);
     const { container, root } = await renderWebhookTokensSetting({
       value: JSON.stringify([
         { name: "sample-token", secret: "sample-secret" },
@@ -181,7 +199,7 @@ describe("WebhookTokensSetting", () => {
       await flushAsyncUpdates();
     });
     await act(async () => tokenButton(container, "Save tokens").click());
-    const signal = vi.mocked(globalThis.fetch).mock.calls[0][1]?.signal;
+    const signal = vi.mocked(globalThis.fetch).mock.calls[1][1]?.signal;
     expect(signal?.aborted).toBe(false);
     await cleanup(root, container);
     expect(signal?.aborted).toBe(true);
@@ -193,7 +211,13 @@ describe("WebhookTokensSetting", () => {
   });
 
   it("connects scope hints to the fields and provides expandable sending instructions", async () => {
-    globalThis.fetch = vi.fn();
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockWebhookConfigResponse([
+          { name: "sample-token", enabled: true, require_signature: false },
+        ]),
+      );
     const { container, root } = await renderWebhookTokensSetting({
       value: JSON.stringify([
         { name: "sample-token", secret: "sample-secret" },
@@ -224,102 +248,71 @@ describe("WebhookTokensSetting", () => {
     await cleanup(root, container);
   });
 
-  it("renders non-empty saved token JSON as structured credential fields", async () => {
-    globalThis.fetch = vi.fn();
-    const { container, root } = await renderWebhookTokensSetting({
-      value: JSON.stringify([
+  it.each([
+    "*".repeat(32),
+    "[]",
+    JSON.stringify([{ name: "stale", secret: "stale-secret" }]),
+  ])(
+    "uses sanitized server metadata for a masked, empty or stale host value",
+    async (hostValue) => {
+      globalThis.fetch = vi.fn().mockResolvedValue(
+        mockWebhookConfigResponse([
+          {
+            name: "deploy-bot",
+            enabled: true,
+            team: "example-org",
+            channels: ["town-square", "deployments"],
+            require_signature: true,
+          },
+        ]),
+      );
+
+      const { container, root } = await renderWebhookTokensSetting({
+        value: hostValue,
+      });
+
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        `/plugins/${manifest.id}/api/v1/admin/webhook-config`,
         {
-          name: "github-actions",
-          secret: "token-secret",
-          enabled: true,
-          team: "example-org",
-          channels: ["town-square", "deployments"],
-          require_signature: true,
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+          signal: expect.any(AbortSignal),
         },
-      ]),
-    });
+      );
+      expect(tokenInput(container, "Token 1 name").value).toBe("deploy-bot");
+      expect(tokenInput(container, "Token 1 secret").value).toBe("");
+      expect(tokenInput(container, "Token 1 team").value).toBe("example-org");
+      expect(tokenInput(container, "Token 1 channels").value).toBe(
+        "town-square\ndeployments",
+      );
+      expect(
+        (tokenInput(container, "Token 1 require signature") as HTMLInputElement)
+          .checked,
+      ).toBe(true);
 
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-    expect(container.textContent).toContain("Token 1");
-    expect(tokenInput(container, "Token 1 name").value).toBe("github-actions");
-    expect(tokenInput(container, "Token 1 secret").value).toBe("token-secret");
-    expect(tokenInput(container, "Token 1 team").value).toBe("example-org");
-    expect(tokenInput(container, "Token 1 channels").value).toBe(
-      "town-square\ndeployments",
-    );
-    expect(
-      (tokenInput(container, "Token 1 enabled") as HTMLInputElement).checked,
-    ).toBe(true);
-    expect(
-      (tokenInput(container, "Token 1 require signature") as HTMLInputElement)
-        .checked,
-    ).toBe(true);
-
-    await cleanup(root, container);
-  });
-
-  it("loads sanitized token rows from the admin config API when the saved value is empty", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      mockWebhookConfigResponse([
-        {
-          name: "deploy-bot",
-          enabled: true,
-          team: "example-org",
-          channels: ["town-square", "deployments"],
-          require_signature: true,
-        },
-      ]),
-    );
-
-    const { container, root } = await renderWebhookTokensSetting({
-      value: "[]",
-    });
-
-    expect(globalThis.fetch).toHaveBeenCalledWith(
-      `/plugins/${manifest.id}/api/v1/admin/webhook-config`,
-      {
-        headers: { "X-Requested-With": "XMLHttpRequest" },
-        signal: expect.any(AbortSignal),
-      },
-    );
-    expect(tokenInput(container, "Token 1 name").value).toBe("deploy-bot");
-    expect(tokenInput(container, "Token 1 secret").value).toBe("");
-    expect(tokenInput(container, "Token 1 team").value).toBe("example-org");
-    expect(tokenInput(container, "Token 1 channels").value).toBe(
-      "town-square\ndeployments",
-    );
-    expect(
-      (tokenInput(container, "Token 1 require signature") as HTMLInputElement)
-        .checked,
-    ).toBe(true);
-
-    await cleanup(root, container);
-  });
+      await cleanup(root, container);
+    },
+  );
 
   it("saves added, edited, and removed credentials with normalized PUT JSON", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      mockWebhookConfigResponse([
-        {
-          name: "deploy-prod",
-          enabled: false,
-          team: "example-org",
-          channels: ["town-square", "deployments", "alerts"],
-          require_signature: true,
-        },
-      ]),
-    );
-    const { container, root } = await renderWebhookTokensSetting({
-      value: JSON.stringify([
-        {
-          name: "old-token",
-          secret: "old-secret",
-          enabled: true,
-          team: "old-team",
-          channels: ["old-channel"],
-          require_signature: false,
-        },
-      ]),
-    });
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockWebhookConfigResponse([
+          { name: "old-token", enabled: true, require_signature: false },
+        ]),
+      )
+      .mockResolvedValue(
+        mockWebhookConfigResponse([
+          {
+            name: "deploy-prod",
+            enabled: false,
+            team: "example-org",
+            channels: ["town-square", "deployments", "alerts"],
+            require_signature: true,
+          },
+        ]),
+      );
+    const { container, root } = await renderWebhookTokensSetting();
 
     await act(async () => {
       tokenButton(container, "Add token").click();
@@ -330,10 +323,6 @@ describe("WebhookTokensSetting", () => {
       changeInputValue(tokenInput(container, "Token 2 name"), " deploy-prod ");
       changeInputValue(tokenInput(container, "Token 2 secret"), " new-secret ");
       changeInputValue(tokenInput(container, "Token 2 team"), " example-org ");
-      changeInputValue(
-        tokenInput(container, "Token 2 channels"),
-        "town-square, deployments\nalerts",
-      );
       tokenInput(container, "Token 2 enabled").click();
       tokenInput(container, "Token 2 require signature").click();
       container
@@ -342,6 +331,19 @@ describe("WebhookTokensSetting", () => {
       await flushAsyncUpdates();
     });
 
+    await act(async () => {
+      changeInputValue(
+        tokenInput(container, "Token 1 channels"),
+        "town-square,",
+      );
+    });
+    expect(tokenInput(container, "Token 1 channels").value).toBe(
+      "town-square,",
+    );
+    await act(async () => {
+      const field = tokenInput(container, "Token 1 channels");
+      changeInputValue(field, `${field.value} deployments\nalerts`);
+    });
     await act(async () => {
       tokenButton(container, "Save tokens").click();
       await flushAsyncUpdates();
@@ -358,6 +360,7 @@ describe("WebhookTokensSetting", () => {
       }),
     );
     expect(lastFetchBody()).toEqual({
+      expected_revision: "loaded-revision",
       tokens: [
         {
           name: "deploy-prod",
@@ -383,7 +386,14 @@ describe("WebhookTokensSetting", () => {
 
   it("saves once for repeated clicks and allows retry after a failed save", async () => {
     const pendingSave = Promise.withResolvers<Response>();
-    globalThis.fetch = vi.fn().mockReturnValueOnce(pendingSave.promise);
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockWebhookConfigResponse([
+          { name: "sample-token", enabled: true, require_signature: false },
+        ]),
+      )
+      .mockReturnValueOnce(pendingSave.promise);
     const { container, root } = await renderWebhookTokensSetting({
       value: JSON.stringify([
         { name: "sample-token", secret: "sample-secret" },
@@ -399,7 +409,7 @@ describe("WebhookTokensSetting", () => {
       button.click();
       await flushAsyncUpdates();
     });
-    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
     expect(button.disabled).toBe(true);
     await act(async () => {
       pendingSave.resolve(mockTextResponse(false, "temporary failure"));
@@ -415,21 +425,28 @@ describe("WebhookTokensSetting", () => {
       button.click();
       await flushAsyncUpdates();
     });
-    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
     expect(container.textContent).toContain("Tokens saved");
     await cleanup(root, container);
   });
 
   it("renders structured token-save validation as a localized alert", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      mockTextResponse(
-        false,
-        JSON.stringify({
-          code: "token_name_duplicate",
-          params: { name: "deploy-prod" },
-        }),
-      ),
-    );
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockWebhookConfigResponse([
+          { name: "deploy", enabled: true, require_signature: false },
+        ]),
+      )
+      .mockResolvedValue(
+        mockTextResponse(
+          false,
+          JSON.stringify({
+            code: "token_name_duplicate",
+            params: { name: "deploy-prod" },
+          }),
+        ),
+      );
     const { container, root } = await renderWebhookTokensSetting({
       value: JSON.stringify([
         {
@@ -459,31 +476,37 @@ describe("WebhookTokensSetting", () => {
     await cleanup(root, container);
   });
 
-  it("shows invalid current JSON and refuses to fetch or save credentials", async () => {
-    globalThis.fetch = vi.fn();
+  it("displays an invalid stored token configuration and prevents replacing the list", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        mockTextResponse(
+          false,
+          JSON.stringify({ code: "invalid_token_config" }),
+        ),
+      );
     const { container, root } = await renderWebhookTokensSetting({
-      value: "{not valid json",
+      value: "*".repeat(32),
     });
-
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-      "Invalid Webhook Tokens JSON",
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "The saved token configuration is invalid.",
     );
-
-    await act(async () => {
-      tokenButton(container, "Add token").click();
-      tokenButton(container, "Save tokens").click();
-      await flushAsyncUpdates();
-    });
-
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-
+    expect(tokenButton(container, "Add token").disabled).toBe(true);
+    expect(tokenButton(container, "Save tokens").disabled).toBe(true);
+    expect(container.textContent).not.toContain("No tokens yet");
     await cleanup(root, container);
   });
 
   it("preserves unsaved edits when an equivalent saved value is rendered again", async () => {
     const savedTokens = [{ name: "sample-token", secret: "sample-secret" }];
     const value = JSON.stringify(savedTokens);
-    globalThis.fetch = vi.fn();
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockWebhookConfigResponse([
+          { name: "sample-token", enabled: true, require_signature: false },
+        ]),
+      );
     const { container, root } = await renderWebhookTokensSetting({ value });
     const nameInput = tokenInput(container, "Token 1 name");
 
@@ -514,98 +537,20 @@ describe("WebhookTokensSetting", () => {
 
     expect(nameInput.disabled).toBe(false);
     expect(tokenButton(container, "Save tokens").disabled).toBe(false);
-    expect(globalThis.fetch).not.toHaveBeenCalled();
-
-    await cleanup(root, container);
-  });
-
-  it("resets drafts and save errors when the saved credentials change", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      mockTextResponse(
-        false,
-        JSON.stringify({
-          code: "token_name_duplicate",
-          params: { name: "deploy-prod" },
-        }),
-      ),
-    );
-    const { container, root } = await renderWebhookTokensSetting({
-      value: JSON.stringify([
-        { name: "sample-token", secret: "sample-secret" },
-      ]),
-    });
-
-    await act(async () => {
-      changeInputValue(tokenInput(container, "Token 1 name"), "edited-token");
-      await flushAsyncUpdates();
-    });
-    await act(async () => {
-      tokenButton(container, "Save tokens").click();
-      await flushAsyncUpdates();
-    });
-
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "A token named deploy-prod already exists.",
-    );
-
-    await act(async () => {
-      renderIntl(
-        root,
-        <WebhookTokensSetting
-          value={JSON.stringify([{ name: "replacement-token" }])}
-        />,
-      );
-      await flushAsyncUpdates();
-    });
-
-    expect(tokenInput(container, "Token 1 name").value).toBe(
-      "replacement-token",
-    );
-    expect(tokenInput(container, "Token 1 secret").value).toBe("");
-    expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(container.textContent).not.toContain("Unsaved token changes");
-    expect(tokenButton(container, "Save tokens").disabled).toBe(true);
-
-    await cleanup(root, container);
-  });
-
-  it("ignores an earlier token load after the saved credentials change", async () => {
-    const pendingLoad = Promise.withResolvers<Response>();
-    globalThis.fetch = vi.fn().mockReturnValue(pendingLoad.promise);
-    const { container, root } = await renderWebhookTokensSetting();
-
-    expect(container.textContent).toContain("Loading token credentials...");
-    expect(tokenButton(container, "Add token").disabled).toBe(true);
-    const signal = vi.mocked(globalThis.fetch).mock.calls[0][1]?.signal;
-    expect(signal?.aborted).toBe(false);
-
-    await act(async () => {
-      renderIntl(
-        root,
-        <WebhookTokensSetting
-          value={JSON.stringify([{ name: "replacement-token" }])}
-        />,
-      );
-      await flushAsyncUpdates();
-    });
-    await act(async () => {
-      pendingLoad.resolve(
-        mockWebhookConfigResponse([
-          { name: "stale-token", enabled: true, require_signature: false },
-        ]),
-      );
-      await flushAsyncUpdates();
-    });
-
-    expect(signal?.aborted).toBe(true);
-    expect(tokenInput(container, "Token 1 name").value).toBe(
-      "replacement-token",
-    );
-    expect(container.textContent).not.toContain("Loading token credentials...");
-    expect(tokenButton(container, "Add token").disabled).toBe(false);
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
 
     await cleanup(root, container);
+  });
+
+  it("cancels the metadata request when the console unmounts", async () => {
+    const pending = Promise.withResolvers<Response>();
+    globalThis.fetch = vi.fn().mockReturnValue(pending.promise);
+    const { container, root } = await renderWebhookTokensSetting();
+    const signal = vi.mocked(globalThis.fetch).mock.calls[0][1]?.signal;
+    expect(tokenButton(container, "Add token").disabled).toBe(true);
+    await cleanup(root, container);
+    expect(signal?.aborted).toBe(true);
+    pending.resolve(mockWebhookConfigResponse());
   });
 
   it("leaves loading state and displays token-load errors", async () => {
@@ -618,7 +563,7 @@ describe("WebhookTokensSetting", () => {
       "Request failed (HTTP 500).",
     );
     expect(container.textContent).not.toContain("Loading token credentials...");
-    expect(tokenButton(container, "Add token").disabled).toBe(false);
+    expect(tokenButton(container, "Add token").disabled).toBe(true);
 
     await cleanup(root, container);
   });
@@ -726,39 +671,48 @@ describe("AdminSettings", () => {
     await cleanup(root, container);
   });
 
-  it("copies absolute webhook URLs with the team placeholder intact", async () => {
-    const { container, root } = await renderAdminSettings();
-    const [copyWebhook, copyBatch] = Array.from(
-      container.querySelectorAll<HTMLButtonElement>("button"),
-    );
+  it.each(["", "/chat"])(
+    "copies absolute webhook URLs under the site base %j with the team placeholder intact",
+    async (base) => {
+      vi.stubGlobal("basename", base);
+      const { container, root } = await renderAdminSettings();
+      const [copyWebhook, copyBatch] = Array.from(
+        container.querySelectorAll<HTMLButtonElement>("button"),
+      );
 
-    await act(async () => {
-      copyWebhook.click();
-      await Promise.resolve();
-    });
-    const webhookURL = new URL(
-      vi.mocked(navigator.clipboard.writeText).mock.calls[0][0],
-    );
-    expect(webhookURL.origin).toBe(window.location.origin);
-    expect(webhookURL.pathname).toBe(`/plugins/${manifest.id}/webhook`);
-    expect(webhookURL.searchParams.get("team_id")).toBe("<team-id-or-name>");
-    expect(container.querySelector('[role="status"]')?.textContent).toBe(
-      "Webhook URL copied",
-    );
+      await act(async () => {
+        copyWebhook.click();
+        await Promise.resolve();
+      });
+      const webhookURL = new URL(
+        vi.mocked(navigator.clipboard.writeText).mock.calls[0][0],
+      );
+      expect(webhookURL.origin).toBe(window.location.origin);
+      expect(webhookURL.pathname).toBe(
+        `${base}/plugins/${manifest.id}/webhook`,
+      );
+      expect(webhookURL.searchParams.get("team_id")).toBe("<team-id-or-name>");
+      expect(container.querySelector('[role="status"]')?.textContent).toBe(
+        "Webhook URL copied",
+      );
 
-    await act(async () => {
-      copyBatch.click();
-      await Promise.resolve();
-    });
-    const batchURL = new URL(
-      vi.mocked(navigator.clipboard.writeText).mock.calls[1][0],
-    );
-    expect(batchURL.origin).toBe(window.location.origin);
-    expect(batchURL.pathname).toBe(`/plugins/${manifest.id}/webhook/batch`);
-    expect(batchURL.searchParams.get("team_id")).toBe("<team-id-or-name>");
+      await act(async () => {
+        copyBatch.click();
+        await Promise.resolve();
+      });
+      const batchURL = new URL(
+        vi.mocked(navigator.clipboard.writeText).mock.calls[1][0],
+      );
+      expect(batchURL.origin).toBe(window.location.origin);
+      expect(batchURL.pathname).toBe(
+        `${base}/plugins/${manifest.id}/webhook/batch`,
+      );
+      expect(batchURL.searchParams.get("team_id")).toBe("<team-id-or-name>");
 
-    await cleanup(root, container);
-  });
+      vi.unstubAllGlobals();
+      await cleanup(root, container);
+    },
+  );
 
   it("reports an unavailable clipboard instead of claiming that a URL was copied", async () => {
     Object.defineProperty(navigator, "clipboard", {

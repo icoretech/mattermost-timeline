@@ -37,6 +37,7 @@ func newTestPlugin(t *testing.T, api *plugintest.API, cfg *configuration) *Plugi
 	p := &Plugin{}
 	p.SetAPI(api)
 	api.On("KVSetWithOptions", mock.MatchedBy(func(key string) bool { return strings.HasPrefix(key, "mutex_timeline_events_") }), mock.Anything, mock.Anything).Return(true, (*model.AppError)(nil)).Maybe()
+	api.On("KVSetWithOptions", "mutex_timeline_webhook_tokens", mock.Anything, mock.Anything).Return(true, (*model.AppError)(nil)).Maybe()
 	api.On("GetTeam", mock.AnythingOfType("string")).Return(func(teamID string) *model.Team {
 		return &model.Team{Id: teamID}
 	}, (*model.AppError)(nil)).Maybe()
@@ -708,10 +709,11 @@ func TestHandleUpdateWebhookTokens_PreservesExistingSecretByName(t *testing.T) {
 	}
 	p := newTestPlugin(t, api, cfg)
 
+	api.On("GetUnsanitizedConfig").Return(storedPluginConfig(map[string]interface{}{"WebhookTokens": cfg.WebhookTokens, "WebhookSecret": cfg.WebhookSecret, "FutureFlag": true, "timelineorder": "newest_first"})).Once()
 	api.On("HasPermissionTo", "admin-user", model.PermissionManageSystem).Return(true).Once()
 	api.On("SavePluginConfig", mock.MatchedBy(func(saved map[string]interface{}) bool {
 		rawTokens, ok := saved["webhooktokens"].(string)
-		if !ok {
+		if !ok || saved["FutureFlag"] != true || saved["timelineorder"] != "newest_first" || saved["WebhookSecret"] != cfg.WebhookSecret {
 			return false
 		}
 		var tokens []webhookTokenConfig
@@ -747,6 +749,7 @@ func TestHandleUpdateWebhookTokens_RequiresSecretForNewEnabledToken(t *testing.T
 	cfg := &configuration{WebhookTokens: `[]`}
 	p := newTestPlugin(t, api, cfg)
 
+	api.On("GetUnsanitizedConfig").Return(storedPluginConfig(map[string]interface{}{"webhooktokens": cfg.WebhookTokens})).Once()
 	api.On("HasPermissionTo", "admin-user", model.PermissionManageSystem).Return(true).Once()
 
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/webhook-tokens", strings.NewReader(`{"tokens":[{"name":"new-ci","secret":"","enabled":true}]}`))

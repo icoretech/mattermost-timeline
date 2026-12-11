@@ -3,12 +3,14 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
 )
 
 type configuration struct {
+	WebhookTokenRevision  string   `json:"WebhookTokenRevision"`
 	AutoOpenChannels      []string `json:"AutoOpenChannels"`
 	WebhookSecret         string   `json:"WebhookSecret"`
 	WebhookTokens         string   `json:"WebhookTokens"`
@@ -31,11 +33,6 @@ func (c *configuration) timelineOrder() TimelineOrder {
 
 func (c *configuration) enableReactions() bool {
 	return c.EnableReactions
-}
-
-func (c *configuration) Clone() *configuration {
-	clone := *c
-	return &clone
 }
 
 func (c *configuration) maxEventsStoredInt() int {
@@ -76,9 +73,13 @@ func (p *Plugin) setConfiguration(configuration *configuration) {
 	p.configuration = configuration
 }
 
-func (p *Plugin) OnConfigurationChange() error {
-	configuration := new(configuration)
-
+func (p *Plugin) loadPluginConfiguration() (*configuration, map[string]interface{}, error) {
+	config := p.API.GetUnsanitizedConfig()
+	if config == nil {
+		return nil, nil, fmt.Errorf("failed to load plugin configuration: server configuration unavailable")
+	}
+	stored := config.PluginSettings.Plugins[manifest.Id]
+	canonical := canonicalPluginSettings(stored)
 	settings := make(map[string]interface{})
 	if manifest.SettingsSchema != nil {
 		for _, setting := range manifest.SettingsSchema.Settings {
@@ -90,11 +91,20 @@ func (p *Plugin) OnConfigurationChange() error {
 			}
 		}
 	}
-	config := p.API.GetUnsanitizedConfig()
-	if config == nil {
-		return fmt.Errorf("failed to load plugin configuration: server configuration unavailable")
+	maps.Copy(settings, canonical)
+	encoded, err := json.Marshal(settings)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to encode plugin configuration: %w", err)
 	}
-	stored := config.PluginSettings.Plugins[manifest.Id]
+	cfg := new(configuration)
+	if err := json.Unmarshal(encoded, cfg); err != nil {
+		return nil, nil, fmt.Errorf("failed to load plugin configuration: %w", err)
+	}
+	return cfg, stored, nil
+}
+
+func canonicalPluginSettings(stored map[string]interface{}) map[string]interface{} {
+	settings := make(map[string]interface{}, len(stored))
 	keys := make([]string, 0, len(stored))
 	for key := range stored {
 		keys = append(keys, key)
@@ -110,14 +120,14 @@ func (p *Plugin) OnConfigurationChange() error {
 			settings[canonical] = stored[key]
 		}
 	}
-	encoded, err := json.Marshal(settings)
-	if err != nil {
-		return fmt.Errorf("failed to encode plugin configuration: %w", err)
-	}
-	if err := json.Unmarshal(encoded, configuration); err != nil {
-		return fmt.Errorf("failed to load plugin configuration: %w", err)
-	}
+	return settings
+}
 
+func (p *Plugin) OnConfigurationChange() error {
+	configuration, _, err := p.loadPluginConfiguration()
+	if err != nil {
+		return err
+	}
 	p.setConfiguration(configuration)
 
 	if p.store != nil {

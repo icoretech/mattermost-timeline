@@ -1,10 +1,15 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -18,6 +23,7 @@ type sanitizedWebhookTokenConfig struct {
 }
 
 type webhookConfigResponse struct {
+	Revision               string                        `json:"revision"`
 	LegacySecretConfigured bool                          `json:"legacy_secret_configured"`
 	RequireSignedWebhooks  bool                          `json:"require_signed_webhooks"`
 	Tokens                 []sanitizedWebhookTokenConfig `json:"tokens"`
@@ -31,11 +37,17 @@ type createTestEventRequest struct {
 }
 
 type updateWebhookTokensRequest struct {
-	Tokens []webhookTokenConfig `json:"tokens"`
+	ExpectedRevision *string              `json:"expected_revision"`
+	Tokens           []webhookTokenConfig `json:"tokens"`
 }
 
 func (p *Plugin) handleGetWebhookConfig(w http.ResponseWriter, r *http.Request) {
-	config := p.getConfiguration()
+	config, _, err := p.loadPluginConfiguration()
+	if err != nil {
+		p.API.LogError("Failed to load token configuration", "error", err.Error())
+		p.writeAdminError(w, &webhookHandlerError{message: "Failed to load token configuration", status: http.StatusInternalServerError, Code: "invalid_token_config"})
+		return
+	}
 	tokens, err := parseWebhookTokenConfigs(config.WebhookTokens)
 	if err != nil {
 		p.API.LogError("Invalid webhook token configuration", "error", err.Error())
@@ -52,7 +64,9 @@ func (p *Plugin) handleGetWebhookConfig(w http.ResponseWriter, r *http.Request) 
 }
 
 func buildWebhookConfigResponse(config *configuration, tokens []webhookTokenConfig) webhookConfigResponse {
+	revision := tokenConfigRevision(config.WebhookTokenRevision, tokens)
 	return webhookConfigResponse{
+		Revision:               revision,
 		LegacySecretConfigured: config.WebhookSecret != "",
 		RequireSignedWebhooks:  config.RequireSignedWebhooks,
 		Tokens:                 sanitizeWebhookTokens(tokens),
@@ -61,14 +75,35 @@ func buildWebhookConfigResponse(config *configuration, tokens []webhookTokenConf
 	}
 }
 
+// Include visible metadata so native configuration edits invalidate drafts.
+// A random generation also tracks rotations made by this endpoint, without
+// exposing a fingerprint that could be used to guess an existing secret.
+func tokenConfigRevision(generation string, tokens []webhookTokenConfig) string {
+	data, _ := json.Marshal(sanitizeWebhookTokens(tokens)) // strings, slices and booleans only
+	sum := sha256.Sum256(data)
+	return generation + hex.EncodeToString(sum[:])
+}
+
 func (p *Plugin) handleUpdateWebhookTokens(w http.ResponseWriter, r *http.Request) {
 	var payload updateWebhookTokensRequest
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&payload); err != nil || payload.Tokens == nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
 		p.writeAdminError(w, &webhookHandlerError{message: "Invalid JSON payload", status: http.StatusBadRequest, Code: "invalid_json"})
 		return
 	}
 
-	config := p.getConfiguration().Clone()
+	unlock, err := p.lockWrites(r.Context(), "timeline_webhook_tokens")
+	if err != nil {
+		p.writeAdminError(w, &webhookHandlerError{message: "Token settings are busy; retry the request", status: http.StatusServiceUnavailable, Code: "save_token_config"})
+		return
+	}
+	defer unlock()
+	config, stored, err := p.loadPluginConfiguration()
+	if err != nil {
+		p.API.LogError("Failed to load plugin configuration for token update", "error", err.Error())
+		p.writeAdminError(w, &webhookHandlerError{message: "Failed to load token configuration", status: http.StatusInternalServerError, Code: "save_token_config"})
+		return
+	}
 	currentTokens, err := parseWebhookTokenConfigs(config.WebhookTokens)
 	if err != nil {
 		p.API.LogError("Invalid webhook token configuration", "error", err.Error())
@@ -76,6 +111,10 @@ func (p *Plugin) handleUpdateWebhookTokens(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	if payload.ExpectedRevision != nil && *payload.ExpectedRevision != tokenConfigRevision(config.WebhookTokenRevision, currentTokens) {
+		p.writeAdminError(w, &webhookHandlerError{message: "Token settings have changed. Reload before editing.", status: http.StatusConflict, Code: "token_config_changed"})
+		return
+	}
 	nextTokens, handlerErr := prepareWebhookTokenUpdate(payload.Tokens, currentTokens, config.WebhookSecret)
 	if handlerErr != nil {
 		p.writeAdminError(w, handlerErr)
@@ -90,7 +129,17 @@ func (p *Plugin) handleUpdateWebhookTokens(w http.ResponseWriter, r *http.Reques
 	}
 
 	config.WebhookTokens = string(data)
-	if appErr := p.API.SavePluginConfig(pluginConfigMap(config)); appErr != nil {
+	config.WebhookTokenRevision = uuid.NewString()
+	settings := make(map[string]interface{}, len(stored)+2)
+	maps.Copy(settings, stored)
+	for key := range settings {
+		if strings.EqualFold(key, "webhooktokens") || strings.EqualFold(key, "webhooktokenrevision") {
+			delete(settings, key)
+		}
+	}
+	settings["webhooktokens"] = config.WebhookTokens
+	settings["webhooktokenrevision"] = config.WebhookTokenRevision
+	if appErr := p.API.SavePluginConfig(settings); appErr != nil {
 		p.API.LogError("Failed to save webhook token configuration", "error", appErr.Error())
 		p.writeAdminError(w, &webhookHandlerError{message: "Failed to save webhook token configuration", status: http.StatusInternalServerError, Code: "save_token_config"})
 		return
@@ -122,6 +171,9 @@ func prepareWebhookTokenUpdate(incoming []webhookTokenConfig, existing []webhook
 		name := strings.TrimSpace(token.Name)
 		if name == "" {
 			return nil, &webhookHandlerError{message: "Webhook token name is required", status: http.StatusBadRequest, Code: "token_name_required"}
+		}
+		if utf8.RuneCountInString(name) > maxWebhookSourceLength || containsControlCharacter(name) {
+			return nil, &webhookHandlerError{message: "Token name cannot be used as an event source", status: http.StatusBadRequest, Code: "token_name_invalid"}
 		}
 		if _, ok := seenNames[name]; ok {
 			return nil, &webhookHandlerError{message: "Duplicate webhook token name: " + name, status: http.StatusBadRequest, Code: "token_name_duplicate", Params: map[string]string{"name": name}}
@@ -169,20 +221,6 @@ func prepareWebhookTokenUpdate(incoming []webhookTokenConfig, existing []webhook
 	}
 
 	return next, nil
-}
-
-func pluginConfigMap(config *configuration) map[string]interface{} {
-	return map[string]interface{}{
-		"autoopenchannels":      config.AutoOpenChannels,
-		"webhooksecret":         config.WebhookSecret,
-		"webhooktokens":         config.WebhookTokens,
-		"requiresignedwebhooks": config.RequireSignedWebhooks,
-		"webhooktools":          config.WebhookTools,
-		"maxeventsstored":       config.MaxEventsStored,
-		"maxeventsdisplayed":    config.MaxEventsDisplayed,
-		"timelineorder":         config.TimelineOrder,
-		"enablereactions":       config.EnableReactions,
-	}
 }
 
 func sanitizeWebhookTokens(tokens []webhookTokenConfig) []sanitizedWebhookTokenConfig {

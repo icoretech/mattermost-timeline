@@ -9,14 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPluginConfigMapUsesCanonicalKeys(t *testing.T) {
-	config := &configuration{AutoOpenChannels: []string{"channel-1"}, WebhookSecret: "sample-secret", WebhookTokens: "[]", MaxEventsStored: "501", TimelineOrder: "newest_first", EnableReactions: false}
-	require.Equal(t, map[string]interface{}{
-		"autoopenchannels": []string{"channel-1"}, "webhooksecret": "sample-secret", "webhooktokens": "[]", "requiresignedwebhooks": false,
-		"webhooktools": "", "maxeventsstored": "501", "maxeventsdisplayed": "", "timelineorder": "newest_first", "enablereactions": false,
-	}, pluginConfigMap(config))
-}
-
 func storedPluginConfig(settings map[string]interface{}) *model.Config {
 	return &model.Config{PluginSettings: model.PluginSettings{Plugins: map[string]map[string]interface{}{manifest.Id: settings}}}
 }

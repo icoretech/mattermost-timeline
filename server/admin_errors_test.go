@@ -22,6 +22,11 @@ func TestAdminTokenErrors_ReturnStructuredValidation(t *testing.T) {
 		params  map[string]string
 	}{
 		{"invalid json", `{`, "invalid_json", nil},
+		{"missing token list", `{}`, "invalid_json", nil},
+		{"null token list", `{"tokens":null}`, "invalid_json", nil},
+		{"trailing body", `{"tokens":[]}{}`, "invalid_json", nil},
+		{"long name", `{"tokens":[{"name":"` + strings.Repeat("x", maxWebhookSourceLength+1) + `","secret":"sample-secret"}]}`, "token_name_invalid", nil},
+		{"control in name", `{"tokens":[{"name":"sample\nname","secret":"sample-secret"}]}`, "token_name_invalid", nil},
 		{"blank name", `{"tokens":[{"name":" "}]}`, "token_name_required", nil},
 		{"duplicate name", `{"tokens":[{"name":"build","secret":"sample-secret"},{"name":" build "}]}`, "token_name_duplicate", map[string]string{"name": "build"}},
 		{"missing secret", `{"tokens":[{"name":"build"}]}`, "token_secret_required", map[string]string{"name": "build"}},
@@ -33,6 +38,7 @@ func TestAdminTokenErrors_ReturnStructuredValidation(t *testing.T) {
 			// Given an authenticated admin with a legacy secret configured.
 			api := &plugintest.API{}
 			p := newTestPlugin(t, api, &configuration{WebhookSecret: "legacy-secret"})
+			api.On("GetUnsanitizedConfig").Return(storedPluginConfig(map[string]interface{}{"webhooksecret": "legacy-secret"})).Maybe()
 			api.On("HasPermissionTo", "admin-user", model.PermissionManageSystem).Return(true).Once()
 			req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/webhook-tokens", strings.NewReader(tt.payload))
 			req.Header.Set("Mattermost-User-ID", "admin-user")
@@ -145,6 +151,7 @@ func TestAdminConfigErrors_ReturnStructuredFailures(t *testing.T) {
 			api := &plugintest.API{}
 			tt.setup(api)
 			p := newTestPlugin(t, api, &configuration{WebhookTokens: tt.config})
+			api.On("GetUnsanitizedConfig").Return(storedPluginConfig(map[string]interface{}{"webhooktokens": tt.config})).Once()
 			api.On("HasPermissionTo", "admin-user", model.PermissionManageSystem).Return(true).Once()
 			req := httptest.NewRequest(tt.method, tt.path, strings.NewReader(`{"tokens":[]}`))
 			req.Header.Set("Mattermost-User-ID", "admin-user")

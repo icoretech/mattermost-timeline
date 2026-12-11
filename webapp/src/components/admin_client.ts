@@ -1,4 +1,4 @@
-import manifest from "../manifest";
+import { pluginMutationHeaders, pluginURL } from "../plugin_url";
 
 export type SanitizedWebhookToken = {
   name: string;
@@ -9,6 +9,7 @@ export type SanitizedWebhookToken = {
 };
 
 export type WebhookConfigResponse = {
+  revision: string;
   legacy_secret_configured: boolean;
   require_signed_webhooks: boolean;
   tokens: SanitizedWebhookToken[];
@@ -44,7 +45,7 @@ async function requestAdminJSON<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(`/plugins/${manifest.id}/api/v1/admin/${path}`, {
+  const response = await fetch(pluginURL(`/api/v1/admin/${path}`), {
     ...options,
     headers: { "X-Requested-With": "XMLHttpRequest", ...options.headers },
   });
@@ -86,13 +87,14 @@ export function fetchWebhookConfig(signal: AbortSignal) {
 
 export function updateWebhookTokens(
   tokens: WebhookTokenInput[],
+  expectedRevision: string,
   signal?: AbortSignal,
 ) {
   return requestAdminJSON<WebhookConfigResponse>("webhook-tokens", {
     method: "PUT",
     signal,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ tokens }),
+    headers: { ...pluginMutationHeaders(), "Content-Type": "application/json" },
+    body: JSON.stringify({ tokens, expected_revision: expectedRevision }),
   });
 }
 
@@ -104,7 +106,7 @@ export function createTimelineTestEvent(
   return requestAdminJSON<TestEventResponse>("test-event", {
     method: "POST",
     signal,
-    headers: { "Content-Type": "application/json" },
+    headers: { ...pluginMutationHeaders(), "Content-Type": "application/json" },
     body: JSON.stringify({
       team_id: teamId,
       channel_id: channelId || undefined,

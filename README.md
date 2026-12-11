@@ -252,7 +252,7 @@ Create a token for each integration under **Webhook Tokens**:
 1. Enter a unique name and a secret. New or renamed tokens need a secret before they can be enabled; leave an existing token's secret blank to keep it
 2. Optionally limit the token to a team and channels by name or ID. A channel-restricted token cannot publish team-wide events; include allowed channels in the webhook payload
 3. Enable **Require signed requests** if the sender supports HMAC signatures
-4. Select **Save tokens**. The page's **Save** button applies the other settings
+4. Select **Save tokens**. The page's **Save** button applies the other settings. Reopening the console loads the saved names and scopes with blank secret fields. If another admin has saved token edits since the page loaded, reload before reapplying your change
 
 The plugin stores token settings in this format:
 
