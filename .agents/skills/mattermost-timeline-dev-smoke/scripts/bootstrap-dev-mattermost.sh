@@ -85,7 +85,10 @@ create_admin_if_needed() {
     return 1
   fi
 
-  token="$(login)"
+  if ! token="$(login)" || [[ -z "$token" ]]; then
+    echo "Unable to log in with the configured admin credentials" >&2
+    return 1
+  fi
   printf '%s\n' "$token"
 }
 
@@ -97,8 +100,12 @@ ensure_team() {
   response="$(api_post /api/v4/teams "$payload" "$token")"
   local status
   status="$(printf '%s\n' "$response" | sed -n '1p')"
-  if [[ "$status" != "201" && "$status" != "400" ]]; then
-    printf '%s\n' "$response" >&2
+  if [[ "$status" == "201" ]]; then
+    return 0
+  fi
+  # Only an existing requested team makes a failed create idempotent.
+  if [[ "$status" != "400" ]] || ! curl -fsS -o /dev/null -H "Authorization: Bearer $token" "$SITE_URL/api/v4/teams/name/$TEAM_NAME"; then
+    echo "Could not provision team $TEAM_NAME (HTTP $status)" >&2
     return 1
   fi
 }
@@ -117,6 +124,7 @@ main() {
   local token
   token="$(create_admin_if_needed)"
   ensure_team "$token"
+  curl -fsS -X POST -H "Authorization: Bearer $token" "$SITE_URL/api/v4/users/logout" -o /dev/null
 
   cat <<EOF
 Mattermost dev stack ready:
