@@ -1,5 +1,43 @@
 # Changelog
 
+## [3.1.0](https://github.com/icoretech/mattermost-timeline/compare/v3.0.0...v3.1.0) (2026-12-11)
+
+
+### Bug Fixes
+
+* **admin:** load webhook token metadata from the server before editing ([1cab5b1](https://github.com/icoretech/mattermost-timeline/commit/1cab5b1182fe0ae1b858010927de6322f342eeb9))
+* **build:** escape literal manifest values for JavaScript templates ([d85cdb6](https://github.com/icoretech/mattermost-timeline/commit/d85cdb635075e0eb37b32d5bd5b18d505ff2f519))
+* **build:** preserve literal manifest text and stop on compiler failure ([1c6c0aa](https://github.com/icoretech/mattermost-timeline/commit/1c6c0aa5738bd09b414cda750b14c7da89384231))
+* **pluginctl:** retain per-node log cursors across pages ([4834d95](https://github.com/icoretech/mattermost-timeline/commit/4834d954eced208960a77681a1ca5a09446bb4cc))
+* **pluginctl:** verify activation on the requested deployment target ([92ff375](https://github.com/icoretech/mattermost-timeline/commit/92ff375ac52a8b3ae3f2312cf16f878e5c19c28f))
+* report failed preview provisioning and close bootstrap sessions ([7c07923](https://github.com/icoretech/mattermost-timeline/commit/7c07923e304ca403649d40c3388112f600816753))
+* serialize Timeline event writes and enforce current feed visibility ([8134ad6](https://github.com/icoretech/mattermost-timeline/commit/8134ad68a74eaa4e2ac2bd1c91ca86d754661652))
+* **webapp:** keep Timeline reads, reactions and popouts scoped across updates ([59525de](https://github.com/icoretech/mattermost-timeline/commit/59525de47abef3db1dca35c703d24b7ab6111117))
+
+
+### Dependencies
+
+* update dependency @types/node to v26.6.12 ([#317](https://github.com/icoretech/mattermost-timeline/issues/317)) ([e80bd0c](https://github.com/icoretech/mattermost-timeline/commit/e80bd0c54767e136e246281f6a88cf6285728c8b))
+* update dependency jsdom to v31.2.0 ([#318](https://github.com/icoretech/mattermost-timeline/issues/318)) ([ab6584d](https://github.com/icoretech/mattermost-timeline/commit/ab6584d8eb7f64f585282f309cf27b383953388e))
+* update dependency lucide-react to v1.88.0 ([#310](https://github.com/icoretech/mattermost-timeline/issues/310)) ([7706f1e](https://github.com/icoretech/mattermost-timeline/commit/7706f1e36a71f2a1524a32663fc46448f7fb9468))
+* update dependency lucide-react to v1.89.0 ([#312](https://github.com/icoretech/mattermost-timeline/issues/312)) ([f4decc2](https://github.com/icoretech/mattermost-timeline/commit/f4decc257edc9ca709b7aec20eb8501b5fcbfc03))
+* update dependency node to v26.15.0 ([#316](https://github.com/icoretech/mattermost-timeline/issues/316)) ([9e0e2fd](https://github.com/icoretech/mattermost-timeline/commit/9e0e2fda460afe8fe5711028055d58d1a7fcb60b))
+* update dependency sass-embedded to v1.109.0 ([#315](https://github.com/icoretech/mattermost-timeline/issues/315)) ([400a2b5](https://github.com/icoretech/mattermost-timeline/commit/400a2b5fd5c8f5b7396a2ba7e676de0d2d98c61a))
+* update go module directive to v1.27.5 ([#314](https://github.com/icoretech/mattermost-timeline/issues/314)) ([d550540](https://github.com/icoretech/mattermost-timeline/commit/d5505402d870e8b7db5b54e6ca57da1c930b9fcf))
+* update Go, webapp, and CI dependencies ([157626b](https://github.com/icoretech/mattermost-timeline/commit/157626b26d89c4060fab1e6dbf6e6ecdc56f43fc))
+* update gRPC and Go support libraries ([b433620](https://github.com/icoretech/mattermost-timeline/commit/b433620ac643072073b8be21d466b80c0f90b187))
+* update Lucide and install the browser test driver ([8da56f1](https://github.com/icoretech/mattermost-timeline/commit/8da56f1b9aa7dacdfd087d95c05bb92e46a427b6))
+
+
+### Documentation
+
+* explain how webhook updates clear severity ([f229eeb](https://github.com/icoretech/mattermost-timeline/commit/f229eebf6bca83f23b0368c9abc26343e79ebda4))
+
+
+### Miscellaneous Chores
+
+* release 3.1.0 ([ad792b3](https://github.com/icoretech/mattermost-timeline/commit/ad792b3e03f7b94985c0a52f2d951a377bce8be0))
+
 ## [3.0.0](https://github.com/icoretech/mattermost-timeline/compare/v2.2.3...v3.0.0) (2026-12-04)
 
 
