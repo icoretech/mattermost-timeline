@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -60,10 +61,6 @@ func retentionIndexKey(teamID string) string {
 
 func eventKey(id string) string {
 	return eventKeyPrefix + id
-}
-
-func extIDKey(teamID, externalID string) string {
-	return extIDKeyPrefix + teamID + ":" + externalID
 }
 
 const (
@@ -251,10 +248,12 @@ func pruneSeenEvents(state *TimelineReadState, maxEvents int) bool {
 	if basis <= 0 {
 		basis = 500
 	}
-	maxSeenEvents := basis * 2
-	if len(state.SeenEvents) <= maxSeenEvents {
+	// Compute the threshold without overflowing for a large configured retention.
+	count := len(state.SeenEvents)
+	if count-basis <= basis {
 		return false
 	}
+	maxSeenEvents := basis * 2
 
 	entries := make([]seenEventEntry, 0, len(state.SeenEvents))
 	for id, timestamp := range state.SeenEvents {
@@ -273,44 +272,6 @@ func pruneSeenEvents(state *TimelineReadState, maxEvents int) bool {
 	}
 	state.SeenEvents = pruned
 	return true
-}
-
-func (s *EventStore) loadEventsFromIndex(key string, offset, limit int) ([]Event, int, error) {
-	if err := validatePagination(offset, limit); err != nil {
-		return nil, 0, err
-	}
-
-	ids, err := s.loadIndexIDs(key, "index")
-	if err != nil {
-		return nil, 0, err
-	}
-
-	total := len(ids)
-	pageIDs := paginateIDs(ids, total, offset, limit)
-
-	loaded, err := s.loadEventsByID(pageIDs)
-	if err != nil {
-		return nil, 0, err
-	}
-	events := eventsFromLoaded(loaded)
-	return events, total, nil
-}
-
-func (s *EventStore) loadEventByID(id string) (Event, error) {
-	eventData, appErr := s.api.KVGet(eventKey(id))
-	if appErr != nil {
-		return Event{}, fmt.Errorf("failed to load event %s: %w", id, appErr)
-	}
-	if eventData == nil {
-		return Event{}, fmt.Errorf("event not found: %s", id)
-	}
-
-	var event Event
-	if err := json.Unmarshal(eventData, &event); err != nil {
-		return Event{}, fmt.Errorf("failed to unmarshal event %s: %w", id, err)
-	}
-
-	return event, nil
 }
 
 // LookupByExternalID returns the internal event ID for a given external ID, or "" if not found.
@@ -349,17 +310,27 @@ func (s *EventStore) UpdateEvent(teamID string, oldChannels []string, event Even
 		return fmt.Errorf("failed to marshal event: %w", err)
 	}
 
-	if appErr := s.api.KVSet(eventKey(event.ID), eventJSON); appErr != nil {
-		return fmt.Errorf("failed to store event: %w", appErr)
-	}
-
-	if err := s.syncEventScopeIndexes(teamID, oldChannels, event); err != nil {
+	// Populate the destination before committing the new scope. Readers filter by
+	// the event record, so a failed pre-commit index write is safe to retry.
+	if err := s.addNewScopes(teamID, oldChannels, event); err != nil {
 		return err
 	}
 	if err := s.moveToFront(retentionIndexKey(teamID), event.ID); err != nil {
 		return fmt.Errorf("failed to update index: %w", err)
 	}
-
+	if appErr := s.api.KVSet(eventKey(event.ID), eventJSON); appErr != nil {
+		return fmt.Errorf("failed to store event: %w", appErr)
+	}
+	// The committed record is authoritative. Stale candidates cannot leak an
+	// event, and a cleanup error must not suppress the scope-change notification.
+	newKeys := s.scopeIndexKeys(teamID, event.Channels)
+	for _, key := range s.scopeIndexKeys(teamID, oldChannels) {
+		if !slices.Contains(newKeys, key) {
+			if err := s.removeFromIndex(key, event.ID); err != nil {
+				s.api.LogWarn("Failed to remove old timeline scope index", "event_id", event.ID, "error", err.Error())
+			}
+		}
+	}
 	return nil
 }
 
@@ -370,35 +341,34 @@ func (s *EventStore) AddEvent(teamID string, event Event) error {
 		return fmt.Errorf("failed to marshal event: %w", err)
 	}
 
-	mappingCreated := false
 	if event.ExternalID != "" {
-		var err error
-		mappingCreated, err = s.createExternalIDMapping(teamID, event.ExternalID, event.ID)
-		if err != nil {
+		if _, err := s.createExternalIDMapping(teamID, event.ExternalID, event.ID); err != nil {
 			return err
 		}
 	}
-
 	if appErr := s.api.KVSet(eventKey(event.ID), eventJSON); appErr != nil {
-		if mappingCreated {
-			if deleteErr := s.api.KVDelete(extIDKey(teamID, event.ExternalID)); deleteErr != nil {
-				s.api.LogWarn("Failed to clean external ID mapping after event store failure", "external_id", event.ExternalID, "error", deleteErr.Error())
-			}
-		}
 		return fmt.Errorf("failed to store event: %w", appErr)
 	}
-
 	if err := s.addEventToScopeIndexes(teamID, event); err != nil {
+		s.rollbackEvent(event.ID)
 		return err
 	}
-
 	pruneIDs, err := s.prependToTeamIndex(teamID, event.ID)
 	if err != nil {
+		s.rollbackEvent(event.ID)
 		return err
 	}
 	s.pruneEvents(teamID, pruneIDs)
 
 	return nil
+}
+
+// A failed multi-key insert must never leave a visible event without retention.
+// Scope readers skip missing records, and stale external IDs are repaired on retry.
+func (s *EventStore) rollbackEvent(id string) {
+	if appErr := s.api.KVDelete(eventKey(id)); appErr != nil {
+		s.api.LogWarn("Failed to roll back unindexed timeline event", "event_id", id, "error", appErr.Error())
+	}
 }
 
 func (s *EventStore) createExternalIDMapping(teamID, externalID, eventID string) (bool, error) {
@@ -436,28 +406,15 @@ func (s *EventStore) addEventToScopeIndexes(teamID string, event Event) error {
 	return nil
 }
 
-func (s *EventStore) syncEventScopeIndexes(teamID string, oldChannels []string, event Event) error {
-	oldKeys := s.scopeIndexKeys(teamID, oldChannels)
-	newKeys := s.scopeIndexKeys(teamID, event.Channels)
-	oldSet := stringSet(oldKeys)
-	newSet := stringSet(newKeys)
-
-	for _, key := range oldKeys {
-		if !newSet[key] {
-			if err := s.removeFromIndex(key, event.ID); err != nil {
-				return fmt.Errorf("failed to remove event from %s: %w", indexScopeDescription(key), err)
-			}
-		}
-	}
-
-	for _, key := range newKeys {
-		if !oldSet[key] {
+func (s *EventStore) addNewScopes(teamID string, oldChannels []string, event Event) error {
+	old := stringSet(s.scopeIndexKeys(teamID, oldChannels))
+	for _, key := range s.scopeIndexKeys(teamID, event.Channels) {
+		if !old[key] {
 			if err := s.prependUniqueToIndex(key, event.ID); err != nil {
 				return fmt.Errorf("failed to add event to %s: %w", indexScopeDescription(key), err)
 			}
 		}
 	}
-
 	return nil
 }
 
@@ -596,6 +553,12 @@ func (s *EventStore) pruneEvents(teamID string, pruneIDs []string) {
 		}
 		if appErr := s.api.KVDelete(eventKey(id)); appErr != nil {
 			s.api.LogWarn("Failed to prune event", "event_id", id, "error", appErr.Error())
+			continue
+		}
+		if pruneEvent != nil && pruneEvent.ExternalID != "" {
+			if _, appErr := s.api.KVCompareAndDelete(extIDKey(teamID, pruneEvent.ExternalID), []byte(id)); appErr != nil {
+				s.api.LogWarn("Failed to prune external ID mapping", "event_id", id, "error", appErr.Error())
+			}
 		}
 	}
 }

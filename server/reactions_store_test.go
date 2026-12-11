@@ -23,7 +23,9 @@ func TestGetReactionUsersReturnsEmptyForMissingIcon(t *testing.T) {
 	eventJSON, _ := json.Marshal(event)
 	api.On("KVGet", "event:evt-1").Return(eventJSON, (*model.AppError)(nil))
 
-	userIDs, err := store.GetReactionUsers("evt-1", "heart")
+	api.On("GetTeamMember", "team-1", "user-1").Return(&model.TeamMember{}, (*model.AppError)(nil))
+
+	userIDs, err := store.GetReactionUsers("evt-1", "heart", "user-1")
 
 	require.NoError(t, err)
 	assert.Empty(t, userIDs)

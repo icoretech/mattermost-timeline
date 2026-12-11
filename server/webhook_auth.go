@@ -46,6 +46,9 @@ func parseWebhookTokenConfigs(raw string) ([]webhookTokenConfig, error) {
 	if err := json.Unmarshal([]byte(trimmed), &tokens); err != nil {
 		return nil, err
 	}
+	if tokens == nil {
+		return nil, fmt.Errorf("webhook tokens must be an array")
+	}
 	return tokens, nil
 }
 

@@ -35,6 +35,9 @@ func (p *Plugin) publishToEventAudience(eventName string, event Event, payload m
 }
 
 func (p *Plugin) publishReactionUpdate(updated *Event, eventID, icon string, count int, userIDs []string) {
+	if userIDs == nil {
+		userIDs = []string{} // The webapp requires an array even when the last user leaves.
+	}
 	reactionJSON, _ := json.Marshal(reactionUpdatedPayload{
 		EventID: eventID,
 		Icon:    icon,

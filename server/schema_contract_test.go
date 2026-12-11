@@ -28,8 +28,8 @@ func TestTimelineEventSchemaMatchesWebhookPayloadContract(t *testing.T) {
 	}
 
 	require.Equal(t, []any{"title"}, schema["required"])
-	assertSchemaEnumEquals(t, properties, "severity", allowedSeverities)
-	assertSchemaEnumEquals(t, properties, "status", allowedStatuses)
+	assertSchemaEnumEquals(t, properties, "severity", append([]string{""}, allowedSeverities...))
+	assertSchemaEnumEquals(t, properties, "status", append([]string{""}, allowedStatuses...))
 }
 
 func TestTimelineBatchSchemaMaxItemsMatchesServerLimit(t *testing.T) {

@@ -63,12 +63,12 @@
     },
     "severity": {
       "type": "string",
-      "enum": ["info", "warning", "critical"],
+      "enum": ["", "info", "warning", "critical"],
       "description": "Optional triage severity metadata"
     },
     "status": {
       "type": "string",
-      "enum": ["open", "running", "success", "failed", "resolved", "closed"],
+      "enum": ["", "open", "running", "success", "failed", "resolved", "closed"],
       "description": "Optional triage status metadata"
     },
     "environment": {

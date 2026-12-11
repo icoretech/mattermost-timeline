@@ -67,6 +67,9 @@ func eventMatchesQuery(event Event, query string) bool {
 			return true
 		}
 	}
+	if strings.Contains(strings.ToLower(event.Link), needle) {
+		return true
+	}
 	for _, link := range event.Links {
 		if strings.Contains(strings.ToLower(link.Label), needle) || strings.Contains(strings.ToLower(link.URL), needle) {
 			return true

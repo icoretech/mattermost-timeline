@@ -242,6 +242,12 @@ func (p *Plugin) handleCreateTestEvent(w http.ResponseWriter, r *http.Request) {
 		Channels:    channels,
 	}
 
+	unlock, err := p.lockTeamWrites(r.Context(), teamID)
+	if err != nil {
+		p.writeAdminError(w, &webhookHandlerError{message: "Timeline is busy; retry the request", status: http.StatusServiceUnavailable, Code: "store_event_failed"})
+		return
+	}
+	defer unlock()
 	if err := p.store.AddEvent(teamID, event); err != nil {
 		p.API.LogError("Failed to store admin test event", "error", err.Error())
 		p.writeAdminError(w, &webhookHandlerError{message: "Failed to store event", status: http.StatusInternalServerError, Code: "store_event_failed"})

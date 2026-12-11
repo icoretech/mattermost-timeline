@@ -36,6 +36,7 @@ func newTestPlugin(t *testing.T, api *plugintest.API, cfg *configuration) *Plugi
 	t.Helper()
 	p := &Plugin{}
 	p.SetAPI(api)
+	api.On("KVSetWithOptions", mock.MatchedBy(func(key string) bool { return strings.HasPrefix(key, "mutex_timeline_events_") }), mock.Anything, mock.Anything).Return(true, (*model.AppError)(nil)).Maybe()
 	api.On("GetTeam", mock.AnythingOfType("string")).Return(func(teamID string) *model.Team {
 		return &model.Team{Id: teamID}
 	}, (*model.AppError)(nil)).Maybe()
@@ -814,6 +815,7 @@ func TestHandleGetEvents_ProjectsReactionSummaries(t *testing.T) {
 
 	evt := Event{
 		ID:        "evt-1",
+		TeamID:    "aaaaaaaaaaaaaaaaaaaaaaaaaa",
 		Title:     "test",
 		EventType: "deploy",
 		Reactions: EventReactions{
@@ -871,7 +873,7 @@ func TestHandleGetEvents_WithoutChannelIDUsesTeamWideIndex(t *testing.T) {
 	api.On("GetTeamMember", "aaaaaaaaaaaaaaaaaaaaaaaaaa", "user-1").
 		Return(&model.TeamMember{TeamId: "aaaaaaaaaaaaaaaaaaaaaaaaaa", UserId: "user-1"}, (*model.AppError)(nil))
 
-	evt := Event{ID: "evt-global", Title: "team wide", EventType: "generic"}
+	evt := Event{ID: "evt-global", TeamID: "aaaaaaaaaaaaaaaaaaaaaaaaaa", Title: "team wide", EventType: "generic"}
 	evtJSON, _ := json.Marshal(evt)
 	ids := []string{"evt-global"}
 	indexData, _ := json.Marshal(ids)
@@ -979,7 +981,7 @@ func TestHandleGetEvents_NotTeamMember(t *testing.T) {
 	api.AssertExpectations(t)
 }
 
-func TestHandleGetEvents_WithPagination(t *testing.T) {
+func TestHandleGetEvents_InitialReadBaselineIncludesNewerPages(t *testing.T) {
 	api := &plugintest.API{}
 	cfg := &configuration{
 		MaxEventsDisplayed: "50",
@@ -993,16 +995,13 @@ func TestHandleGetEvents_WithPagination(t *testing.T) {
 	ids := []string{"evt-3", "evt-2", "evt-1"}
 	indexData, _ := json.Marshal(ids)
 
-	evt2 := Event{ID: "evt-2", Title: "middle", EventType: "generic"}
-	evt2JSON, _ := json.Marshal(evt2)
-
 	api.On("KVGet", "event_index:aaaaaaaaaaaaaaaaaaaaaaaaaa:_global").Return(indexData, (*model.AppError)(nil))
-	api.On("KVGet", "event:evt-2").Return(evt2JSON, (*model.AppError)(nil))
-	expectExistingReadState(api, "user-1", "aaaaaaaaaaaaaaaaaaaaaaaaaa", TimelineReadState{
-		Version:       readStateCurrentVersion,
-		ContextReadAt: map[string]int64{"_global": 0},
-		SeenEvents:    map[string]int64{},
-	})
+	for i, id := range ids {
+		eventJSON, err := json.Marshal(Event{ID: id, TeamID: "aaaaaaaaaaaaaaaaaaaaaaaaaa", Timestamp: int64(3-i) * 100, Title: id, EventType: "generic"})
+		require.NoError(t, err)
+		api.On("KVGet", eventKey(id)).Return(eventJSON, (*model.AppError)(nil))
+	}
+	expectReadStateInitialization(t, api, "user-1", "aaaaaaaaaaaaaaaaaaaaaaaaaa", "", 300)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/events?team_id=aaaaaaaaaaaaaaaaaaaaaaaaaa&offset=1&limit=1", nil)
 	req.Header.Set("Mattermost-User-ID", "user-1")
@@ -1856,14 +1855,16 @@ func TestHandleWebhook_ExternalID_ExistingEventReadFailure(t *testing.T) {
 	api.AssertExpectations(t)
 }
 
-func TestHandleWebhook_ExternalID_MissingExistingEvent(t *testing.T) {
+func TestHandleWebhook_ExternalID_RecreatesPreviouslyPrunedEvent(t *testing.T) {
 	api := &plugintest.API{}
 	cfg := &configuration{WebhookSecret: "s3cret"}
 	p := newTestPlugin(t, api, cfg)
 
 	api.On("KVGet", "ext_id:aaaaaaaaaaaaaaaaaaaaaaaaaa:build-123").Return([]byte("evt-missing"), (*model.AppError)(nil))
 	api.On("KVGet", "event:evt-missing").Return([]byte(nil), (*model.AppError)(nil))
-	api.On("LogError", "External ID mapping points to missing event", "event_id", "evt-missing")
+	api.On("KVCompareAndDelete", "ext_id:aaaaaaaaaaaaaaaaaaaaaaaaaa:build-123", []byte("evt-missing")).Return(true, (*model.AppError)(nil)).Once()
+	api.On("KVCompareAndSet", "ext_id:aaaaaaaaaaaaaaaaaaaaaaaaaa:build-123", []byte(nil), mock.Anything).Return(true, (*model.AppError)(nil)).Once()
+	expectWebhookEventCreate(api, "aaaaaaaaaaaaaaaaaaaaaaaaaa")
 
 	payload := `{"title":"build completed","team_id":"aaaaaaaaaaaaaaaaaaaaaaaaaa","external_id":"build-123"}`
 	req := httptest.NewRequest(http.MethodPost, "/webhook", strings.NewReader(payload))
@@ -1872,7 +1873,7 @@ func TestHandleWebhook_ExternalID_MissingExistingEvent(t *testing.T) {
 
 	p.router.ServeHTTP(rec, req)
 
-	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.Equal(t, http.StatusCreated, rec.Code)
 	api.AssertExpectations(t)
 }
 
@@ -2031,7 +2032,7 @@ func TestHandleReaction_EventReadFailure(t *testing.T) {
 
 			api.On("KVGet", "event:evt-1").
 				Return([]byte(nil), model.NewAppError("test", "event_read_failed", nil, "", 500))
-			api.On("LogError", "Failed to get event for reaction", "event_id", "evt-1", "error", mock.AnythingOfType("string"))
+			api.On("LogError", "Failed to process reaction", "event_id", "evt-1", "error", mock.AnythingOfType("string"))
 
 			req := httptest.NewRequest(tt.method, "/api/v1/events/evt-1/reactions/eyes", nil)
 			req.Header.Set("Mattermost-User-ID", "user1")

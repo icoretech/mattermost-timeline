@@ -50,8 +50,8 @@ func validateWebhookPayload(payload WebhookPayload, links []EventLink) *webhookH
 	if payload.Environment != nil && utf8.RuneCountInString(*payload.Environment) > maxWebhookEnvironmentLength {
 		return &webhookHandlerError{message: "environment exceeds maximum length", status: http.StatusBadRequest}
 	}
-	if len(links) > maxWebhookLinkCount {
-		return &webhookHandlerError{message: "Maximum 10 links per event", status: http.StatusBadRequest}
+	if handlerErr := validateWebhookLinkCount(links); handlerErr != nil {
+		return handlerErr
 	}
 	if payload.ExpiresAt != nil && *payload.ExpiresAt < 0 {
 		return &webhookHandlerError{message: "expires_at must be non-negative", status: http.StatusBadRequest}
@@ -85,6 +85,13 @@ func validateWebhookPayload(payload WebhookPayload, links []EventLink) *webhookH
 	return validateCustomFields(payload.CustomFields)
 }
 
+func validateWebhookLinkCount(links []EventLink) *webhookHandlerError {
+	if len(links) > maxWebhookLinkCount {
+		return &webhookHandlerError{message: "Maximum 10 links per event", status: http.StatusBadRequest}
+	}
+	return nil
+}
+
 func validateWebhookLink(link EventLink) *webhookHandlerError {
 	if strings.TrimSpace(link.URL) == "" {
 		return &webhookHandlerError{message: "link URL is required", status: http.StatusBadRequest}
@@ -102,22 +109,17 @@ func validateWebhookLink(link EventLink) *webhookHandlerError {
 		return &webhookHandlerError{message: "link label contains unsupported control characters", status: http.StatusBadRequest}
 	}
 
-	scheme := explicitURLScheme(link.URL)
-	if scheme == "" {
+	parsed, err := url.Parse(strings.TrimSpace(link.URL))
+	if err != nil {
+		return &webhookHandlerError{message: "Invalid link URL", status: http.StatusBadRequest}
+	}
+	if parsed.Scheme == "" {
 		return nil
 	}
-	if _, ok := allowedLinkSchemes[scheme]; !ok {
+	if _, ok := allowedLinkSchemes[parsed.Scheme]; !ok {
 		return &webhookHandlerError{message: "Unsupported link URL scheme", status: http.StatusBadRequest}
 	}
 	return nil
-}
-
-func explicitURLScheme(rawURL string) string {
-	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return ""
-	}
-	return strings.ToLower(parsed.Scheme)
 }
 
 func isAllowedStringValue(value string, allowed []string) bool {

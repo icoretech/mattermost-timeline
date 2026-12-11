@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/gorilla/mux"
@@ -13,15 +15,11 @@ func (p *Plugin) handleAddReaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updated, err := p.store.AddReaction(req.eventID, req.icon, req.userID)
+	updated, err := p.changeReaction(r, req, p.store.AddReaction)
 	if err != nil {
-		p.API.LogError("Failed to add reaction", "error", err.Error())
-		http.Error(w, "Failed to add reaction", http.StatusInternalServerError)
+		p.writeReactionError(w, req.eventID, err)
 		return
 	}
-
-	summary := updated.Reactions[req.icon]
-	p.publishReactionUpdate(updated, req.eventID, req.icon, summary.Count, summary.UserIDs)
 
 	clientReactions := updated.Reactions.ToClientSummaries(req.userID)
 	w.Header().Set("Content-Type", "application/json")
@@ -36,20 +34,11 @@ func (p *Plugin) handleRemoveReaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updated, err := p.store.RemoveReaction(req.eventID, req.icon, req.userID)
+	updated, err := p.changeReaction(r, req, p.store.RemoveReaction)
 	if err != nil {
-		p.API.LogError("Failed to remove reaction", "error", err.Error())
-		http.Error(w, "Failed to remove reaction", http.StatusInternalServerError)
+		p.writeReactionError(w, req.eventID, err)
 		return
 	}
-
-	var broadcastUserIDs []string
-	count := 0
-	if summary, ok := updated.Reactions[req.icon]; ok {
-		broadcastUserIDs = summary.UserIDs
-		count = summary.Count
-	}
-	p.publishReactionUpdate(updated, req.eventID, req.icon, count, broadcastUserIDs)
 
 	clientReactions := updated.Reactions.ToClientSummaries(req.userID)
 	w.Header().Set("Content-Type", "application/json")
@@ -58,15 +47,39 @@ func (p *Plugin) handleRemoveReaction(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// Keep the write and its WebSocket notification in order with webhook scope
+// changes and other reactions, including requests handled by other nodes.
+func (p *Plugin) changeReaction(r *http.Request, req reactionRequest, change func(string, string, string) (*Event, error)) (*Event, error) {
+	event, err := p.store.GetEvent(req.eventID)
+	if err != nil {
+		return nil, err
+	}
+	if event == nil {
+		return nil, errReactionEventMissing
+	}
+	unlock, err := p.lockTeamWrites(r.Context(), event.TeamID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	updated, err := change(req.eventID, req.icon, req.userID)
+	if err != nil {
+		return nil, err
+	}
+	summary := updated.Reactions[req.icon]
+	p.publishReactionUpdate(updated, req.eventID, req.icon, summary.Count, summary.UserIDs)
+	return updated, nil
+}
+
 func (p *Plugin) handleGetReactionUsers(w http.ResponseWriter, r *http.Request) {
 	req, ok := p.prepareReactionRequest(w, r)
 	if !ok {
 		return
 	}
 
-	userIDs, err := p.store.GetReactionUsers(req.eventID, req.icon)
+	userIDs, err := p.store.GetReactionUsers(req.eventID, req.icon, req.userID)
 	if err != nil {
-		http.Error(w, "Failed to get reaction users", http.StatusInternalServerError)
+		p.writeReactionError(w, req.eventID, err)
 		return
 	}
 
@@ -102,47 +115,19 @@ func (p *Plugin) prepareReactionRequest(w http.ResponseWriter, r *http.Request) 
 
 	userID := r.Header.Get("Mattermost-User-ID")
 
-	if !p.authorizeReactionEventAccess(w, eventID, userID) {
-		return reactionRequest{}, false
-	}
-
 	return reactionRequest{eventID: eventID, icon: icon, userID: userID}, true
 }
 
-func (p *Plugin) authorizeReactionEventAccess(w http.ResponseWriter, eventID, userID string) bool {
-	event, err := p.store.GetEvent(eventID)
-	if err != nil {
-		p.API.LogError("Failed to get event for reaction", "event_id", eventID, "error", err.Error())
-		http.Error(w, "Failed to get event", http.StatusInternalServerError)
-		return false
-	}
-	if event == nil {
+func (p *Plugin) writeReactionError(w http.ResponseWriter, eventID string, err error) {
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		http.Error(w, "Timeline is busy; retry the request", http.StatusServiceUnavailable)
+	case errors.Is(err, errReactionEventMissing):
 		http.Error(w, "Event not found", http.StatusNotFound)
-		return false
+	case errors.Is(err, errReactionTeamAccess), errors.Is(err, errReactionChannelAccess):
+		http.Error(w, err.Error(), http.StatusForbidden)
+	default:
+		p.API.LogError("Failed to process reaction", "event_id", eventID, "error", err.Error())
+		http.Error(w, "Failed to process reaction", http.StatusInternalServerError)
 	}
-
-	if ok, message := p.canUserAccessEvent(userID, *event); !ok {
-		http.Error(w, message, http.StatusForbidden)
-		return false
-	}
-
-	return true
-}
-
-func (p *Plugin) canUserAccessEvent(userID string, event Event) (bool, string) {
-	if _, appErr := p.API.GetTeamMember(event.TeamID, userID); appErr != nil {
-		return false, "Not a member of this team"
-	}
-
-	if len(event.Channels) == 0 {
-		return true, ""
-	}
-
-	for _, chID := range event.Channels {
-		if _, appErr := p.API.GetChannelMember(chID, userID); appErr == nil {
-			return true, ""
-		}
-	}
-
-	return false, "Not a member of the event's channel"
 }

@@ -234,6 +234,8 @@ func TestAddEvent(t *testing.T) {
 		api.On("KVGet", "event_index:team-1:_global").
 			Return([]byte(nil), model.NewAppError("test", "get_global_failed", nil, "", 500))
 
+		api.On("KVDelete", "event:evt-1").Return((*model.AppError)(nil)).Once()
+
 		err := store.AddEvent("team-1", event)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to update global index")
@@ -249,6 +251,8 @@ func TestAddEvent(t *testing.T) {
 		api.On("KVSet", "event:evt-1", mock.AnythingOfType("[]uint8")).Return((*model.AppError)(nil))
 		api.On("KVGet", "event_index:team-1:ch1").
 			Return([]byte(nil), model.NewAppError("test", "get_channel_failed", nil, "", 500))
+
+		api.On("KVDelete", "event:evt-1").Return((*model.AppError)(nil)).Once()
 
 		err := store.AddEvent("team-1", event)
 		require.Error(t, err)
@@ -269,6 +273,8 @@ func TestAddEvent(t *testing.T) {
 		api.On("KVGet", "event_index:team-1").
 			Return([]byte(nil), model.NewAppError("test", "get_failed", nil, "", 500))
 
+		api.On("KVDelete", "event:evt-1").Return((*model.AppError)(nil)).Once()
+
 		err := store.AddEvent("team-1", event)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to get index")
@@ -277,7 +283,7 @@ func TestAddEvent(t *testing.T) {
 }
 
 func TestUpdateEvent(t *testing.T) {
-	t.Run("returns error when removing stale global index fails", func(t *testing.T) {
+	t.Run("commits new scope even if old index cleanup fails", func(t *testing.T) {
 		api := &plugintest.API{}
 		store := NewEventStore(api, 100)
 
@@ -287,9 +293,14 @@ func TestUpdateEvent(t *testing.T) {
 		api.On("KVGet", "event_index:team-1:_global").
 			Return([]byte(nil), model.NewAppError("test", "get_global_failed", nil, "", 500))
 
+		for _, key := range []string{"event_index:team-1:ch1", "event_index:team-1"} {
+			api.On("KVGet", key).Return([]byte(nil), (*model.AppError)(nil)).Once()
+			api.On("KVCompareAndSet", key, mock.Anything, mock.Anything).Return(true, (*model.AppError)(nil)).Once()
+		}
+		api.On("LogWarn", "Failed to remove old timeline scope index", "event_id", "evt-1", "error", mock.Anything).Once()
+
 		err := store.UpdateEvent("team-1", nil, event)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to remove event from global index")
+		require.NoError(t, err)
 		api.AssertExpectations(t)
 	})
 
@@ -299,195 +310,12 @@ func TestUpdateEvent(t *testing.T) {
 
 		event := Event{ID: "evt-1", TeamID: "team-1", Channels: []string{"old", "new"}}
 
-		api.On("KVSet", "event:evt-1", mock.AnythingOfType("[]uint8")).Return((*model.AppError)(nil))
 		api.On("KVGet", "event_index:team-1:new").
 			Return([]byte(nil), model.NewAppError("test", "get_channel_failed", nil, "", 500))
 
 		err := store.UpdateEvent("team-1", []string{"old"}, event)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to add event to channel index new")
-		api.AssertExpectations(t)
-	})
-}
-
-func TestLoadEventsFromRetentionIndex(t *testing.T) {
-	t.Run("rejects non-positive limit", func(t *testing.T) {
-		api := &plugintest.API{}
-		store := NewEventStore(api, 100)
-
-		events, total, err := store.loadEventsFromIndex(retentionIndexKey("team-1"), 0, 0)
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "limit must be positive")
-		assert.Nil(t, events)
-		assert.Equal(t, 0, total)
-		api.AssertNotCalled(t, "KVGet", mock.Anything)
-	})
-
-	t.Run("empty team returns empty slice", func(t *testing.T) {
-		api := &plugintest.API{}
-		store := NewEventStore(api, 100)
-
-		api.On("KVGet", "event_index:team-1").Return([]byte(nil), (*model.AppError)(nil))
-
-		events, total, err := store.loadEventsFromIndex(retentionIndexKey("team-1"), 0, 50)
-		require.NoError(t, err)
-		assert.Empty(t, events)
-		assert.Equal(t, 0, total)
-		api.AssertExpectations(t)
-	})
-
-	t.Run("returns all events within limit", func(t *testing.T) {
-		api := &plugintest.API{}
-		store := NewEventStore(api, 100)
-
-		ids := []string{"evt-2", "evt-1"}
-		indexData, _ := json.Marshal(ids)
-
-		evt1 := Event{ID: "evt-1", Title: "first", EventType: "deploy"}
-		evt2 := Event{ID: "evt-2", Title: "second", EventType: "deploy"}
-		evt1JSON, _ := json.Marshal(evt1)
-		evt2JSON, _ := json.Marshal(evt2)
-
-		api.On("KVGet", "event_index:team-1").Return(indexData, (*model.AppError)(nil))
-		api.On("KVGet", "event:evt-2").Return(evt2JSON, (*model.AppError)(nil))
-		api.On("KVGet", "event:evt-1").Return(evt1JSON, (*model.AppError)(nil))
-
-		events, total, err := store.loadEventsFromIndex(retentionIndexKey("team-1"), 0, 50)
-		require.NoError(t, err)
-		assert.Len(t, events, 2)
-		assert.Equal(t, 2, total)
-		assert.Equal(t, "evt-2", events[0].ID)
-		assert.Equal(t, "evt-1", events[1].ID)
-		api.AssertExpectations(t)
-	})
-
-	t.Run("pagination with offset and limit", func(t *testing.T) {
-		api := &plugintest.API{}
-		store := NewEventStore(api, 100)
-
-		ids := []string{"evt-4", "evt-3", "evt-2", "evt-1", "evt-0"}
-		indexData, _ := json.Marshal(ids)
-
-		evt2 := Event{ID: "evt-2", Title: "middle", EventType: "generic"}
-		evt2JSON, _ := json.Marshal(evt2)
-
-		api.On("KVGet", "event_index:team-1").Return(indexData, (*model.AppError)(nil))
-		api.On("KVGet", "event:evt-2").Return(evt2JSON, (*model.AppError)(nil))
-
-		events, total, err := store.loadEventsFromIndex(retentionIndexKey("team-1"), 2, 1)
-		require.NoError(t, err)
-		assert.Len(t, events, 1)
-		assert.Equal(t, 5, total)
-		assert.Equal(t, "evt-2", events[0].ID)
-		api.AssertExpectations(t)
-	})
-
-	t.Run("offset beyond total returns empty", func(t *testing.T) {
-		api := &plugintest.API{}
-		store := NewEventStore(api, 100)
-
-		ids := []string{"evt-1"}
-		indexData, _ := json.Marshal(ids)
-
-		api.On("KVGet", "event_index:team-1").Return(indexData, (*model.AppError)(nil))
-
-		events, total, err := store.loadEventsFromIndex(retentionIndexKey("team-1"), 10, 50)
-		require.NoError(t, err)
-		assert.Empty(t, events)
-		assert.Equal(t, 1, total)
-		api.AssertExpectations(t)
-	})
-
-	t.Run("returns error for missing indexed event", func(t *testing.T) {
-		api := &plugintest.API{}
-		store := NewEventStore(api, 100)
-
-		ids := []string{"evt-2", "evt-1"}
-		indexData, _ := json.Marshal(ids)
-
-		evt2 := Event{ID: "evt-2", Title: "found", EventType: "deploy"}
-		evt2JSON, _ := json.Marshal(evt2)
-
-		api.On("KVGet", "event_index:team-1").Return(indexData, (*model.AppError)(nil))
-		api.On("KVGet", "event:evt-2").Return(evt2JSON, (*model.AppError)(nil))
-		// evt-1 is missing (nil data)
-		api.On("KVGet", "event:evt-1").Return([]byte(nil), (*model.AppError)(nil))
-
-		events, total, err := store.loadEventsFromIndex(retentionIndexKey("team-1"), 0, 50)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "event not found: evt-1")
-		assert.Nil(t, events)
-		assert.Equal(t, 0, total)
-		api.AssertExpectations(t)
-	})
-
-	t.Run("returns error when indexed event fails to load", func(t *testing.T) {
-		api := &plugintest.API{}
-		store := NewEventStore(api, 100)
-
-		ids := []string{"evt-2", "evt-1"}
-		indexData, _ := json.Marshal(ids)
-
-		evt2 := Event{ID: "evt-2", Title: "ok", EventType: "deploy"}
-		evt2JSON, _ := json.Marshal(evt2)
-
-		api.On("KVGet", "event_index:team-1").Return(indexData, (*model.AppError)(nil))
-		api.On("KVGet", "event:evt-2").Return(evt2JSON, (*model.AppError)(nil))
-		api.On("KVGet", "event:evt-1").Return([]byte(nil), model.NewAppError("test", "load_failed", nil, "", 500))
-
-		events, total, err := store.loadEventsFromIndex(retentionIndexKey("team-1"), 0, 50)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to load event evt-1")
-		assert.Nil(t, events)
-		assert.Equal(t, 0, total)
-		api.AssertExpectations(t)
-	})
-
-	t.Run("returns error for corrupted indexed event JSON", func(t *testing.T) {
-		api := &plugintest.API{}
-		store := NewEventStore(api, 100)
-
-		ids := []string{"evt-1"}
-		indexData, _ := json.Marshal(ids)
-
-		api.On("KVGet", "event_index:team-1").Return(indexData, (*model.AppError)(nil))
-		api.On("KVGet", "event:evt-1").Return([]byte("{bad json"), (*model.AppError)(nil))
-
-		events, total, err := store.loadEventsFromIndex(retentionIndexKey("team-1"), 0, 50)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to unmarshal event evt-1")
-		assert.Nil(t, events)
-		assert.Equal(t, 0, total)
-		api.AssertExpectations(t)
-	})
-
-	t.Run("error reading index", func(t *testing.T) {
-		api := &plugintest.API{}
-		store := NewEventStore(api, 100)
-
-		api.On("KVGet", "event_index:team-1").
-			Return([]byte(nil), model.NewAppError("test", "get_failed", nil, "", 500))
-
-		events, total, err := store.loadEventsFromIndex(retentionIndexKey("team-1"), 0, 50)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to get index")
-		assert.Nil(t, events)
-		assert.Equal(t, 0, total)
-		api.AssertExpectations(t)
-	})
-
-	t.Run("corrupted index returns error", func(t *testing.T) {
-		api := &plugintest.API{}
-		store := NewEventStore(api, 100)
-
-		api.On("KVGet", "event_index:team-1").Return([]byte("not json"), (*model.AppError)(nil))
-
-		events, total, err := store.loadEventsFromIndex(retentionIndexKey("team-1"), 0, 50)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to unmarshal index")
-		assert.Nil(t, events)
-		assert.Equal(t, 0, total)
 		api.AssertExpectations(t)
 	})
 }
@@ -552,7 +380,7 @@ func TestMultipleTeamsAreIsolated(t *testing.T) {
 
 	// Add event to team-1
 	api.On("KVSet", "event:evt-t1", mock.AnythingOfType("[]uint8")).Return((*model.AppError)(nil))
-	api.On("KVGet", "event_index:team-1:_global").Return([]byte(nil), (*model.AppError)(nil))
+	api.On("KVGet", "event_index:team-1:_global").Return([]byte(nil), (*model.AppError)(nil)).Once()
 	api.On("KVCompareAndSet", "event_index:team-1:_global", mock.Anything, mock.AnythingOfType("[]uint8")).Return(true, (*model.AppError)(nil))
 	api.On("KVGet", "event_index:team-1").Return([]byte(nil), (*model.AppError)(nil)).Once()
 	api.On("KVCompareAndSet", "event_index:team-1", mock.Anything, mock.AnythingOfType("[]uint8")).Return(true, (*model.AppError)(nil))
@@ -570,12 +398,11 @@ func TestMultipleTeamsAreIsolated(t *testing.T) {
 	// Retrieve team-1 events
 	t1Index, _ := json.Marshal([]string{"evt-t1"})
 	evt1JSON, _ := json.Marshal(evt1)
-	api.On("KVGet", "event_index:team-1").Return(t1Index, (*model.AppError)(nil)).Once()
+	api.On("KVGet", globalIndexKey("team-1")).Return(t1Index, (*model.AppError)(nil)).Once()
 	api.On("KVGet", "event:evt-t1").Return(evt1JSON, (*model.AppError)(nil))
 
-	events, total, err := store.loadEventsFromIndex(retentionIndexKey("team-1"), 0, 50)
+	events, err := store.loadScopedEvents("team-1", "", nil)
 	require.NoError(t, err)
-	assert.Equal(t, 1, total)
 	require.Len(t, events, 1)
 	assert.Equal(t, "evt-t1", events[0].ID)
 
@@ -593,9 +420,9 @@ func TestGetEventsByChannel(t *testing.T) {
 		glIndex, _ := json.Marshal([]string{"evt-3", "evt-1"})
 		api.On("KVGet", "event_index:team-1:_global").Return(glIndex, (*model.AppError)(nil))
 
-		evt1 := Event{ID: "evt-1", Timestamp: 1000}
-		evt2 := Event{ID: "evt-2", Timestamp: 2000}
-		evt3 := Event{ID: "evt-3", Timestamp: 3000}
+		evt1 := Event{ID: "evt-1", TeamID: "team-1", Timestamp: 1000}
+		evt2 := Event{ID: "evt-2", TeamID: "team-1", Channels: []string{"ch1"}, Timestamp: 2000}
+		evt3 := Event{ID: "evt-3", TeamID: "team-1", Timestamp: 3000}
 		evt1JSON, _ := json.Marshal(evt1)
 		evt2JSON, _ := json.Marshal(evt2)
 		evt3JSON, _ := json.Marshal(evt3)
@@ -604,42 +431,12 @@ func TestGetEventsByChannel(t *testing.T) {
 		api.On("KVGet", "event:evt-2").Return(evt2JSON, (*model.AppError)(nil))
 		api.On("KVGet", "event:evt-3").Return(evt3JSON, (*model.AppError)(nil))
 
-		events, total, err := store.GetEventsByChannel("team-1", "ch1", 0, 10)
+		events, err := store.loadScopedEvents("team-1", "ch1", nil)
 		require.NoError(t, err)
-		assert.Equal(t, 3, total)
 		require.Len(t, events, 3)
 		assert.Equal(t, "evt-3", events[0].ID)
 		assert.Equal(t, "evt-2", events[1].ID)
 		assert.Equal(t, "evt-1", events[2].ID)
-		api.AssertExpectations(t)
-	})
-
-	t.Run("pagination works after sorting", func(t *testing.T) {
-		api := &plugintest.API{}
-		store := NewEventStore(api, 100)
-
-		chIndex, _ := json.Marshal([]string{"evt-2"})
-		api.On("KVGet", "event_index:team-1:ch1").Return(chIndex, (*model.AppError)(nil))
-
-		glIndex, _ := json.Marshal([]string{"evt-3", "evt-1"})
-		api.On("KVGet", "event_index:team-1:_global").Return(glIndex, (*model.AppError)(nil))
-
-		evt1 := Event{ID: "evt-1", Timestamp: 1000}
-		evt2 := Event{ID: "evt-2", Timestamp: 2000}
-		evt3 := Event{ID: "evt-3", Timestamp: 3000}
-		evt1JSON, _ := json.Marshal(evt1)
-		evt2JSON, _ := json.Marshal(evt2)
-		evt3JSON, _ := json.Marshal(evt3)
-
-		api.On("KVGet", "event:evt-1").Return(evt1JSON, (*model.AppError)(nil))
-		api.On("KVGet", "event:evt-2").Return(evt2JSON, (*model.AppError)(nil))
-		api.On("KVGet", "event:evt-3").Return(evt3JSON, (*model.AppError)(nil))
-
-		events, total, err := store.GetEventsByChannel("team-1", "ch1", 1, 1)
-		require.NoError(t, err)
-		assert.Equal(t, 3, total)
-		require.Len(t, events, 1)
-		assert.Equal(t, "evt-2", events[0].ID)
 		api.AssertExpectations(t)
 	})
 
@@ -653,13 +450,12 @@ func TestGetEventsByChannel(t *testing.T) {
 		glIndex, _ := json.Marshal([]string{"evt-1"})
 		api.On("KVGet", "event_index:team-1:_global").Return(glIndex, (*model.AppError)(nil))
 
-		evt1 := Event{ID: "evt-1", Timestamp: 1000}
+		evt1 := Event{ID: "evt-1", TeamID: "team-1", Timestamp: 1000}
 		evt1JSON, _ := json.Marshal(evt1)
 		api.On("KVGet", "event:evt-1").Return(evt1JSON, (*model.AppError)(nil))
 
-		events, total, err := store.GetEventsByChannel("team-1", "ch1", 0, 10)
+		events, err := store.loadScopedEvents("team-1", "ch1", nil)
 		require.NoError(t, err)
-		assert.Equal(t, 1, total)
 		require.Len(t, events, 1)
 		api.AssertExpectations(t)
 	})
@@ -670,11 +466,10 @@ func TestGetEventsByChannel(t *testing.T) {
 
 		api.On("KVGet", "event_index:team-1:ch1").Return([]byte("not json"), (*model.AppError)(nil))
 
-		events, total, err := store.GetEventsByChannel("team-1", "ch1", 0, 10)
+		events, err := store.loadScopedEvents("team-1", "ch1", nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to unmarshal channel index")
 		assert.Nil(t, events)
-		assert.Equal(t, 0, total)
 		api.AssertExpectations(t)
 	})
 
@@ -691,11 +486,10 @@ func TestGetEventsByChannel(t *testing.T) {
 		api.On("KVGet", "event:evt-ok").Return(evtOKJSON, (*model.AppError)(nil))
 		api.On("KVGet", "event:evt-missing").Return([]byte(nil), model.NewAppError("test", "load_failed", nil, "", 500))
 
-		events, total, err := store.GetEventsByChannel("team-1", "ch1", 0, 10)
+		events, err := store.loadScopedEvents("team-1", "ch1", nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to load event evt-missing")
 		assert.Nil(t, events)
-		assert.Equal(t, 0, total)
 		api.AssertExpectations(t)
 	})
 }
@@ -704,8 +498,9 @@ func TestAddReaction(t *testing.T) {
 	t.Run("adds reaction to event", func(t *testing.T) {
 		api := &plugintest.API{}
 		store := NewEventStore(api, 100)
+		api.On("GetTeamMember", "sample-team", mock.AnythingOfType("string")).Return(&model.TeamMember{}, (*model.AppError)(nil))
 
-		event := Event{ID: "evt-1", Title: "Test", EventType: "info"}
+		event := Event{ID: "evt-1", TeamID: "sample-team", Title: "Test", EventType: "info"}
 		eventJSON, _ := json.Marshal(event)
 
 		api.On("KVGet", "event:evt-1").Return(eventJSON, (*model.AppError)(nil))
@@ -722,9 +517,10 @@ func TestAddReaction(t *testing.T) {
 	t.Run("no-op if user already reacted", func(t *testing.T) {
 		api := &plugintest.API{}
 		store := NewEventStore(api, 100)
+		api.On("GetTeamMember", "sample-team", mock.AnythingOfType("string")).Return(&model.TeamMember{}, (*model.AppError)(nil))
 
 		event := Event{
-			ID: "evt-1", Title: "Test", EventType: "info",
+			ID: "evt-1", TeamID: "sample-team", Title: "Test", EventType: "info",
 			Reactions: EventReactions{"eyes": ReactionSummary{Count: 1, UserIDs: []string{"user1"}}},
 		}
 		eventJSON, _ := json.Marshal(event)
@@ -742,9 +538,10 @@ func TestRemoveReaction(t *testing.T) {
 	t.Run("removes reaction from event", func(t *testing.T) {
 		api := &plugintest.API{}
 		store := NewEventStore(api, 100)
+		api.On("GetTeamMember", "sample-team", mock.AnythingOfType("string")).Return(&model.TeamMember{}, (*model.AppError)(nil))
 
 		event := Event{
-			ID: "evt-1", Title: "Test", EventType: "info",
+			ID: "evt-1", TeamID: "sample-team", Title: "Test", EventType: "info",
 			Reactions: EventReactions{"eyes": ReactionSummary{Count: 2, UserIDs: []string{"user1", "user2"}}},
 		}
 		eventJSON, _ := json.Marshal(event)
@@ -763,9 +560,10 @@ func TestRemoveReaction(t *testing.T) {
 	t.Run("removes last reaction deletes icon entry", func(t *testing.T) {
 		api := &plugintest.API{}
 		store := NewEventStore(api, 100)
+		api.On("GetTeamMember", "sample-team", mock.AnythingOfType("string")).Return(&model.TeamMember{}, (*model.AppError)(nil))
 
 		event := Event{
-			ID: "evt-1", Title: "Test", EventType: "info",
+			ID: "evt-1", TeamID: "sample-team", Title: "Test", EventType: "info",
 			Reactions: EventReactions{"eyes": ReactionSummary{Count: 1, UserIDs: []string{"user1"}}},
 		}
 		eventJSON, _ := json.Marshal(event)
@@ -783,9 +581,10 @@ func TestRemoveReaction(t *testing.T) {
 	t.Run("no-op if user hasn't reacted", func(t *testing.T) {
 		api := &plugintest.API{}
 		store := NewEventStore(api, 100)
+		api.On("GetTeamMember", "sample-team", mock.AnythingOfType("string")).Return(&model.TeamMember{}, (*model.AppError)(nil))
 
 		event := Event{
-			ID: "evt-1", Title: "Test", EventType: "info",
+			ID: "evt-1", TeamID: "sample-team", Title: "Test", EventType: "info",
 			Reactions: EventReactions{"eyes": ReactionSummary{Count: 1, UserIDs: []string{"user1"}}},
 		}
 		eventJSON, _ := json.Marshal(event)
@@ -1038,7 +837,7 @@ func TestFilterEventsMatchesMetadataActivityQueryAndUnread(t *testing.T) {
 		{ID: "evt-active", Title: "CPU alert", Message: "payment API", Source: "pager", ExternalID: "inc-1", EventType: "alert", Severity: "critical", Status: "open", Environment: "prod", Timestamp: 400, Links: []EventLink{{URL: "https://runbook.example.com/cpu", Label: "Runbook"}}},
 		{ID: "evt-pinned", Title: "Pinned maintenance", EventType: "maintenance", Severity: "info", Status: "success", Environment: "prod", Timestamp: 300, Pinned: true, ExpiresAt: now - 1},
 		{ID: "evt-history", Title: "Deploy done", EventType: "deploy", Severity: "warning", Status: "resolved", Environment: "staging", Timestamp: 200},
-		{ID: "evt-running", Title: "Migration", EventType: "job", Severity: "info", Status: "running", Environment: "prod", Timestamp: 100},
+		{ID: "evt-running", Title: "Migration", EventType: "job", Severity: "info", Status: "running", Environment: "prod", Timestamp: 100, Link: "https://example.com/previous-link"},
 	}
 	unreadIDs := map[string]struct{}{"evt-active": {}, "evt-running": {}}
 
@@ -1047,6 +846,7 @@ func TestFilterEventsMatchesMetadataActivityQueryAndUnread(t *testing.T) {
 		filters EventFilterOptions
 		wantIDs []string
 	}{
+		{name: "query matches a persisted legacy link", filters: EventFilterOptions{Query: "PREVIOUS-LINK", Now: now}, wantIDs: []string{"evt-running"}},
 		{name: "query matches link label", filters: EventFilterOptions{Query: "runbook", Now: now}, wantIDs: []string{"evt-active"}},
 		{name: "severity matches case-insensitively", filters: EventFilterOptions{Severity: "CRITICAL", Now: now}, wantIDs: []string{"evt-active"}},
 		{name: "status matches exact value", filters: EventFilterOptions{Status: "running", Now: now}, wantIDs: []string{"evt-running"}},
@@ -1117,7 +917,7 @@ func TestGetAllEventsByChannelPreservesNewestFirstGlobalChannelMerge(t *testing.
 		api.On("KVGet", "event:"+event.ID).Return(eventJSON, (*model.AppError)(nil))
 	}
 
-	visible, err := store.GetAllEventsByChannel("team-1", "channel-1")
+	visible, err := store.loadScopedEvents("team-1", "channel-1", nil)
 
 	require.NoError(t, err)
 	require.Len(t, visible, 3)

@@ -6,7 +6,7 @@ import (
 )
 
 type batchWebhookObjectPayload struct {
-	Events []WebhookPayload `json:"events"`
+	Events []json.RawMessage `json:"events"`
 }
 
 func (p *Plugin) handleWebhookBatch(w http.ResponseWriter, r *http.Request) {
@@ -51,8 +51,8 @@ func (p *Plugin) handleWebhookBatch(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func decodeWebhookBatchPayload(body []byte) ([]WebhookPayload, *webhookHandlerError) {
-	var payloads []WebhookPayload
+func decodeWebhookBatchPayload(body []byte) ([]json.RawMessage, *webhookHandlerError) {
+	var payloads []json.RawMessage
 	if err := json.Unmarshal(body, &payloads); err == nil {
 		return validateWebhookBatchPayloads(payloads)
 	}
@@ -64,7 +64,7 @@ func decodeWebhookBatchPayload(body []byte) ([]WebhookPayload, *webhookHandlerEr
 	return validateWebhookBatchPayloads(objectPayload.Events)
 }
 
-func validateWebhookBatchPayloads(payloads []WebhookPayload) ([]WebhookPayload, *webhookHandlerError) {
+func validateWebhookBatchPayloads(payloads []json.RawMessage) ([]json.RawMessage, *webhookHandlerError) {
 	if len(payloads) == 0 {
 		return nil, &webhookHandlerError{message: "events cannot be empty", status: http.StatusBadRequest}
 	}
@@ -74,20 +74,20 @@ func validateWebhookBatchPayloads(payloads []WebhookPayload) ([]WebhookPayload, 
 	return payloads, nil
 }
 
-func (p *Plugin) processWebhookBatchItem(r *http.Request, payload WebhookPayload, credential webhookCredential, index int) BatchWebhookResult {
+func (p *Plugin) processWebhookBatchItem(r *http.Request, raw json.RawMessage, credential webhookCredential, index int) BatchWebhookResult {
+	payload, handlerErr := decodeWebhookPayload(raw)
+	if handlerErr != nil {
+		return BatchWebhookResult{Index: index, Status: handlerErr.status, Error: handlerErr.message}
+	}
+
 	validated, handlerErr := p.validateWebhookPayloadForRequest(r, payload, credential)
 	if handlerErr != nil {
 		return BatchWebhookResult{Index: index, Status: handlerErr.status, Error: handlerErr.message}
 	}
 
-	stored, handlerErr := p.storeWebhookEvent(validated)
+	clientEvent, status, handlerErr := p.ingestWebhookEvent(r.Context(), validated)
 	if handlerErr != nil {
 		return BatchWebhookResult{Index: index, Status: handlerErr.status, Error: handlerErr.message}
 	}
-
-	clientEvent, handlerErr := p.publishTimelineEventResponse(stored.eventName, stored.event)
-	if handlerErr != nil {
-		return BatchWebhookResult{Index: index, Status: handlerErr.status, Error: handlerErr.message}
-	}
-	return BatchWebhookResult{Index: index, Status: stored.status, Event: &clientEvent}
+	return BatchWebhookResult{Index: index, Status: status, Event: &clientEvent}
 }

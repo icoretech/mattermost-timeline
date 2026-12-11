@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -112,9 +110,10 @@ type validatedWebhookRequest struct {
 }
 
 type storedWebhookEvent struct {
-	event     Event
-	status    int
-	eventName string
+	oldChannels []string
+	event       Event
+	status      int
+	eventName   string
 }
 
 type webhookHandlerError struct {
@@ -133,12 +132,6 @@ type BatchWebhookResult struct {
 	Status int          `json:"status"`
 	Event  *ClientEvent `json:"event,omitempty"`
 	Error  string       `json:"error,omitempty"`
-}
-
-type markEventsReadRequest struct {
-	TeamID    string   `json:"team_id"`
-	ChannelID string   `json:"channel_id,omitempty"`
-	EventIDs  []string `json:"event_ids"`
 }
 
 func (p *Plugin) resolveWebhookTeamID(teamIdentifier string) (string, *webhookHandlerError) {
@@ -196,7 +189,8 @@ func (p *Plugin) resolveWebhookChannelID(teamID, channelIdentifier string) (stri
 	var appErr *model.AppError
 	if model.IsValidId(channelIdentifier) {
 		ch, appErr = p.API.GetChannel(channelIdentifier)
-	} else {
+	}
+	if ch == nil && (appErr == nil || appErr.StatusCode == http.StatusNotFound) {
 		ch, appErr = p.API.GetChannelByName(teamID, channelIdentifier, false)
 	}
 	if appErr != nil || ch == nil {
@@ -238,13 +232,13 @@ func (p *Plugin) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stored, handlerErr := p.storeWebhookEvent(validated)
+	event, status, handlerErr := p.ingestWebhookEvent(r.Context(), validated)
 	if handlerErr != nil {
 		http.Error(w, handlerErr.message, handlerErr.status)
 		return
 	}
 
-	p.writeTimelineEventResponse(w, stored.status, stored.eventName, stored.event)
+	p.writeWebhookEventJSON(w, status, event)
 }
 
 func readWebhookBody(w http.ResponseWriter, r *http.Request, maxBytes int64) ([]byte, *webhookHandlerError) {
@@ -372,24 +366,46 @@ func (p *Plugin) storeWebhookEvent(request validatedWebhookRequest) (storedWebho
 				return storedWebhookEvent{}, &webhookHandlerError{message: "Failed to get existing event", status: http.StatusInternalServerError}
 			}
 			if existing == nil {
-				p.API.LogError("External ID mapping points to missing event", "event_id", existingID)
-				return storedWebhookEvent{}, &webhookHandlerError{message: "Failed to get existing event", status: http.StatusInternalServerError}
+				// Old retention passes left mappings pointing at expired events. A
+				// conditional delete cannot remove a newer mapping for this key.
+				deleted, appErr := p.API.KVCompareAndDelete(extIDKey(request.teamID, request.payload.ExternalID), []byte(existingID))
+				if appErr != nil {
+					p.API.LogError("Failed to clear stale external ID mapping", "error", appErr.Error())
+					return storedWebhookEvent{}, &webhookHandlerError{message: "Failed to update external ID", status: http.StatusInternalServerError}
+				}
+				if !deleted {
+					return storedWebhookEvent{}, &webhookHandlerError{message: "External ID mapping changed", status: http.StatusConflict}
+				}
+				return p.createWebhookEvent(request)
+			}
+			if existing.TeamID != request.teamID || existing.ID != existingID || existing.ExternalID != request.payload.ExternalID {
+				return storedWebhookEvent{}, &webhookHandlerError{message: "External ID mapping is inconsistent", status: http.StatusInternalServerError}
 			}
 			if handlerErr := p.enforceWebhookCredentialScope(request.teamID, existing.Channels, request.credential); handlerErr != nil {
 				return storedWebhookEvent{}, handlerErr
 			}
 
+			oldLinkCount := len(existing.Links)
 			oldChannels := applyWebhookUpdate(existing, request.payload, request.eventType, request.incomingLinks)
+			if len(existing.Links) > oldLinkCount {
+				if handlerErr := validateWebhookLinkCount(existing.Links); handlerErr != nil {
+					return storedWebhookEvent{}, handlerErr
+				}
+			}
 
 			if err := p.store.UpdateEvent(request.teamID, oldChannels, *existing); err != nil {
 				p.API.LogError("Failed to update event", "error", err.Error())
 				return storedWebhookEvent{}, &webhookHandlerError{message: "Failed to update event", status: http.StatusInternalServerError}
 			}
 
-			return storedWebhookEvent{event: *existing, status: http.StatusOK, eventName: "updated_event"}, nil
+			return storedWebhookEvent{oldChannels: oldChannels, event: *existing, status: http.StatusOK, eventName: "updated_event"}, nil
 		}
 	}
 
+	return p.createWebhookEvent(request)
+}
+
+func (p *Plugin) createWebhookEvent(request validatedWebhookRequest) (storedWebhookEvent, *webhookHandlerError) {
 	event := newWebhookEvent(request.teamID, request.payload, request.eventType, request.incomingLinks)
 
 	if err := p.store.AddEvent(request.teamID, event); err != nil {
@@ -405,7 +421,7 @@ func (p *Plugin) storeWebhookEvent(request validatedWebhookRequest) (storedWebho
 
 func applyWebhookUpdate(existing *Event, payload WebhookPayload, eventType string, incomingLinks []EventLink) []string {
 	oldChannels := existing.Channels
-	now := time.Now().UnixMilli()
+	now := max(time.Now().UnixMilli(), existing.Timestamp+1)
 	existing.Title = payload.Title
 	existing.Message = payload.Message
 	existing.EventType = eventType
@@ -415,6 +431,10 @@ func applyWebhookUpdate(existing *Event, payload WebhookPayload, eventType strin
 		existing.Link = ""
 		existing.Links = append([]EventLink(nil), incomingLinks...)
 	} else {
+		if len(existing.Links) == 0 && existing.Link != "" && len(incomingLinks) > 0 {
+			existing.Links = []EventLink{{URL: existing.Link}}
+			existing.Link = ""
+		}
 		existing.Links = mergeLinks(existing.Links, incomingLinks)
 	}
 	existing.Channels = payload.Channels
@@ -489,6 +509,10 @@ func (p *Plugin) writeTimelineEventResponse(w http.ResponseWriter, status int, e
 		return
 	}
 
+	p.writeWebhookEventJSON(w, status, clientEvent)
+}
+
+func (p *Plugin) writeWebhookEventJSON(w http.ResponseWriter, status int, clientEvent ClientEvent) {
 	responseJSON, err := json.Marshal(clientEvent)
 	if err != nil {
 		p.API.LogError("Failed to marshal webhook event response", "error", err.Error())
@@ -499,267 +523,4 @@ func (p *Plugin) writeTimelineEventResponse(w http.ResponseWriter, status int, e
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(responseJSON)
-}
-
-func (p *Plugin) getAllVisibleEventsForUser(userID, teamID, channelID string) ([]Event, *webhookHandlerError) {
-	if _, appErr := p.API.GetTeamMember(teamID, userID); appErr != nil {
-		return nil, &webhookHandlerError{message: "Not a member of this team", status: http.StatusForbidden}
-	}
-
-	if channelID != "" {
-		if _, appErr := p.API.GetChannelMember(channelID, userID); appErr != nil {
-			return nil, &webhookHandlerError{message: "Not a member of this channel", status: http.StatusForbidden}
-		}
-	}
-
-	var events []Event
-	var err error
-	if channelID != "" {
-		events, err = p.store.GetAllEventsByChannel(teamID, channelID)
-	} else {
-		events, err = p.store.GetAllGlobalEvents(teamID)
-	}
-	if err != nil {
-		p.API.LogError("Failed to get events", "error", err.Error())
-		return nil, &webhookHandlerError{message: "Failed to get events", status: http.StatusInternalServerError}
-	}
-	return events, nil
-}
-
-func parseEventFilterOptions(r *http.Request, now int64) (EventFilterOptions, *webhookHandlerError) {
-	query := r.URL.Query()
-	filters := EventFilterOptions{
-		Query:       query.Get("q"),
-		EventType:   query.Get("event_type"),
-		Source:      query.Get("source"),
-		Severity:    strings.TrimSpace(query.Get("severity")),
-		Status:      strings.TrimSpace(query.Get("status")),
-		Environment: query.Get("environment"),
-		Now:         now,
-	}
-	if filters.Severity != "" && !isAllowedStringValue(filters.Severity, allowedSeverities) {
-		return EventFilterOptions{}, &webhookHandlerError{message: "invalid severity filter", status: http.StatusBadRequest}
-	}
-	if filters.Status != "" && !isAllowedStringValue(filters.Status, allowedStatuses) {
-		return EventFilterOptions{}, &webhookHandlerError{message: "invalid status filter", status: http.StatusBadRequest}
-	}
-	var handlerErr *webhookHandlerError
-	filters.Pinned, handlerErr = parseOptionalBoolFilter(query.Get("pinned"), "pinned")
-	if handlerErr != nil {
-		return EventFilterOptions{}, handlerErr
-	}
-	filters.Active, handlerErr = parseOptionalBoolFilter(query.Get("active"), "active")
-	if handlerErr != nil {
-		return EventFilterOptions{}, handlerErr
-	}
-	filters.Unread, handlerErr = parseOptionalBoolFilter(query.Get("unread"), "unread")
-	if handlerErr != nil {
-		return EventFilterOptions{}, handlerErr
-	}
-	return filters, nil
-}
-
-func parseOptionalBoolFilter(rawValue, name string) (*bool, *webhookHandlerError) {
-	if rawValue == "" {
-		return nil, nil
-	}
-	value, err := strconv.ParseBool(rawValue)
-	if err != nil {
-		return nil, &webhookHandlerError{message: name + " must be true or false", status: http.StatusBadRequest}
-	}
-	return &value, nil
-}
-
-func unreadIDSet(events []Event) map[string]struct{} {
-	unreadIDs := make(map[string]struct{}, len(events))
-	for _, event := range events {
-		unreadIDs[event.ID] = struct{}{}
-	}
-	return unreadIDs
-}
-func (p *Plugin) getVisibleEventsForUser(userID, teamID, channelID string, offset, limit int) ([]Event, int, *webhookHandlerError) {
-	if _, appErr := p.API.GetTeamMember(teamID, userID); appErr != nil {
-		return nil, 0, &webhookHandlerError{message: "Not a member of this team", status: http.StatusForbidden}
-	}
-
-	if channelID != "" {
-		if _, appErr := p.API.GetChannelMember(channelID, userID); appErr != nil {
-			return nil, 0, &webhookHandlerError{message: "Not a member of this channel", status: http.StatusForbidden}
-		}
-	}
-
-	var events []Event
-	var total int
-	var err error
-	if channelID != "" {
-		events, total, err = p.store.GetEventsByChannel(teamID, channelID, offset, limit)
-	} else {
-		events, total, err = p.store.GetGlobalEvents(teamID, offset, limit)
-	}
-	if err != nil {
-		p.API.LogError("Failed to get events", "error", err.Error())
-		return nil, 0, &webhookHandlerError{message: "Failed to get events", status: http.StatusInternalServerError}
-	}
-
-	return events, total, nil
-}
-
-func (p *Plugin) handleGetEvents(w http.ResponseWriter, r *http.Request) {
-	teamID := r.URL.Query().Get("team_id")
-	if teamID == "" {
-		http.Error(w, "team_id is required", http.StatusBadRequest)
-		return
-	}
-
-	config := p.getConfiguration()
-
-	offsetParam := r.URL.Query().Get("offset")
-	offset := 0
-	if offsetParam != "" {
-		parsedOffset, err := strconv.Atoi(offsetParam)
-		if err != nil {
-			http.Error(w, "offset must be an integer", http.StatusBadRequest)
-			return
-		}
-		offset = parsedOffset
-	}
-	if offset < 0 {
-		http.Error(w, "offset must be non-negative", http.StatusBadRequest)
-		return
-	}
-
-	limitParam := r.URL.Query().Get("limit")
-	limit := 50
-	if limitParam != "" {
-		parsedLimit, err := strconv.Atoi(limitParam)
-		if err != nil {
-			http.Error(w, "limit must be an integer", http.StatusBadRequest)
-			return
-		}
-		if parsedLimit <= 0 {
-			http.Error(w, "limit must be positive", http.StatusBadRequest)
-			return
-		}
-		limit = parsedLimit
-	}
-	if maxDisplay := config.maxEventsDisplayedInt(); limit > maxDisplay {
-		limit = maxDisplay
-	}
-
-	userID := r.Header.Get("Mattermost-User-ID")
-	channelID := r.URL.Query().Get("channel_id")
-	now := time.Now().UnixMilli()
-	filters, handlerErr := parseEventFilterOptions(r, now)
-	if handlerErr != nil {
-		http.Error(w, handlerErr.message, handlerErr.status)
-		return
-	}
-
-	var events []Event
-	var total int
-	var unreadEvents []Event
-	if hasEventFilters(filters) {
-		allEvents, handlerErr := p.getAllVisibleEventsForUser(userID, teamID, channelID)
-		if handlerErr != nil {
-			http.Error(w, handlerErr.message, handlerErr.status)
-			return
-		}
-		baselineTimestamp := maxEventTimestamp(allEvents)
-		if baselineTimestamp == 0 {
-			baselineTimestamp = now
-		}
-		allUnreadEvents, _, err := p.store.GetUnreadEventsForContext(userID, teamID, channelID, allEvents, baselineTimestamp)
-		if err != nil {
-			p.API.LogError("Failed to get read state", "error", err.Error())
-			http.Error(w, "Failed to get events", http.StatusInternalServerError)
-			return
-		}
-		unreadIDs := unreadIDSet(allUnreadEvents)
-		filteredEvents := filterEvents(allEvents, filters, unreadIDs)
-		total = len(filteredEvents)
-		events = paginateEvents(filteredEvents, total, offset, limit)
-		unreadEvents = filterEvents(events, EventFilterOptions{Unread: boolPtr(true)}, unreadIDs)
-	} else {
-		events, total, handlerErr = p.getVisibleEventsForUser(userID, teamID, channelID, offset, limit)
-		if handlerErr != nil {
-			http.Error(w, handlerErr.message, handlerErr.status)
-			return
-		}
-		baselineTimestamp := maxEventTimestamp(events)
-		if baselineTimestamp == 0 {
-			baselineTimestamp = now
-		}
-		var err error
-		unreadEvents, _, err = p.store.GetUnreadEventsForContext(userID, teamID, channelID, events, baselineTimestamp)
-		if err != nil {
-			p.API.LogError("Failed to get read state", "error", err.Error())
-			http.Error(w, "Failed to get events", http.StatusInternalServerError)
-			return
-		}
-	}
-
-	resp := EventsResponse{
-		AutoOpen:        channelID != "" && slices.Contains(config.AutoOpenChannels, channelID),
-		Events:          clientEventsFrom(events, userID),
-		UnreadEvents:    clientEventsFrom(unreadEvents, userID),
-		Total:           total,
-		TimelineOrder:   config.timelineOrder(),
-		EnableReactions: config.enableReactions(),
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(resp); err != nil {
-		p.API.LogError("Failed to encode events response", "error", err.Error())
-	}
-}
-
-func (p *Plugin) handleMarkEventsRead(w http.ResponseWriter, r *http.Request) {
-	var payload markEventsReadRequest
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-		http.Error(w, "Invalid JSON payload", http.StatusBadRequest)
-		return
-	}
-	if payload.TeamID == "" {
-		http.Error(w, "team_id is required", http.StatusBadRequest)
-		return
-	}
-	if len(payload.EventIDs) > 100 {
-		http.Error(w, "too many event_ids", http.StatusBadRequest)
-		return
-	}
-
-	userID := r.Header.Get("Mattermost-User-ID")
-	config := p.getConfiguration()
-	visibleEvents, _, handlerErr := p.getVisibleEventsForUser(userID, payload.TeamID, payload.ChannelID, 0, config.maxEventsDisplayedInt())
-	if handlerErr != nil {
-		http.Error(w, handlerErr.message, handlerErr.status)
-		return
-	}
-
-	selectedEvents := visibleEvents
-	if len(payload.EventIDs) > 0 {
-		requestedEventIDs := make(map[string]struct{}, len(payload.EventIDs))
-		for _, eventID := range payload.EventIDs {
-			requestedEventIDs[eventID] = struct{}{}
-		}
-
-		selectedEvents = make([]Event, 0, len(visibleEvents))
-		for _, event := range visibleEvents {
-			if _, ok := requestedEventIDs[event.ID]; ok {
-				selectedEvents = append(selectedEvents, event)
-			}
-		}
-	}
-
-	readState, err := p.store.MarkEventsRead(userID, payload.TeamID, payload.ChannelID, selectedEvents)
-	if err != nil {
-		p.API.LogError("Failed to mark events read", "error", err.Error())
-		http.Error(w, "Failed to mark events read", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(readState); err != nil {
-		p.API.LogError("Failed to encode read state response", "error", err.Error())
-	}
 }
