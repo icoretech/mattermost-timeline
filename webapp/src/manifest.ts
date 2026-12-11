@@ -3,7 +3,7 @@
 const manifestVersion = "3.0.0"; // x-release-please-version
 
 const manifest = JSON.parse(
-  String.raw`
+  `
 {
     "id": "ch.icorete.mattermost-timeline",
     "name": "Mattermost Timeline",
@@ -73,7 +73,7 @@ const manifest = JSON.parse(
             },
             {
                 "key": "WebhookTools",
-                "display_name": "Webhook URLs \u0026 Test",
+                "display_name": "Webhook URLs \\u0026 Test",
                 "type": "custom",
                 "help_text": "",
                 "placeholder": "",

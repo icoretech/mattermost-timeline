@@ -1,0 +1,12 @@
+{
+  "id": "example.fixture",
+  "name": "Example",
+  "version": "1.2.3",
+  "description": "Use `value`, ${1+2}, and __RELEASE_PLEASE_VERSION__ literally; a \"quoted\" path C:\\example.\nNext line.",
+  "server": {
+    "executable": "server/bin"
+  },
+  "webapp": {
+    "bundle_path": "webapp/main.js"
+  }
+}
