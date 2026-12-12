@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.1.1](https://github.com/icoretech/mattermost-timeline/compare/v3.1.0...v3.1.1) (2026-12-12)
+
+
+### Dependencies
+
+* update dependency lucide-react to v1.91.0 ([#319](https://github.com/icoretech/mattermost-timeline/issues/319)) ([9958b0b](https://github.com/icoretech/mattermost-timeline/commit/9958b0b831b50451f551317485d657fcf387e418))
+
 ## [3.1.0](https://github.com/icoretech/mattermost-timeline/compare/v3.0.0...v3.1.0) (2026-12-11)
 
 
