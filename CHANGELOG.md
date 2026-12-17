@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.1.1](https://github.com/icoretech/mattermost-timeline/compare/v3.1.0...v3.1.1) (2026-12-17)
+
+
+### Dependencies
+
+* update dependency @types/react to v19.3.4 ([#324](https://github.com/icoretech/mattermost-timeline/issues/324)) ([c42b0b5](https://github.com/icoretech/mattermost-timeline/commit/c42b0b59843cfe6c0bf111deeee30187956f3e94))
+* update dependency jsdom to v31.3.0 ([#323](https://github.com/icoretech/mattermost-timeline/issues/323)) ([103b43a](https://github.com/icoretech/mattermost-timeline/commit/103b43ae0ac89d112626e504f04cc3a931616dcd))
+* update dependency lucide-react to v1.91.0 ([#319](https://github.com/icoretech/mattermost-timeline/issues/319)) ([9958b0b](https://github.com/icoretech/mattermost-timeline/commit/9958b0b831b50451f551317485d657fcf387e418))
+* update dependency lucide-react to v1.92.0 ([#327](https://github.com/icoretech/mattermost-timeline/issues/327)) ([489498c](https://github.com/icoretech/mattermost-timeline/commit/489498c970f5ae2778830399f27b39dbcb1d46c7))
+* update dependency lucide-react to v1.93.0 ([#329](https://github.com/icoretech/mattermost-timeline/issues/329)) ([386da5f](https://github.com/icoretech/mattermost-timeline/commit/386da5fede537c115807c850dd616ea8e2c1fe5d))
+* update dependency puppeteer-core to v26.2.0 ([#328](https://github.com/icoretech/mattermost-timeline/issues/328)) ([d9a1a98](https://github.com/icoretech/mattermost-timeline/commit/d9a1a9867609ad11ad9a48feb11753a85c3939eb))
+* update dependency vite to v8.4.3 ([#313](https://github.com/icoretech/mattermost-timeline/issues/313)) ([03a8683](https://github.com/icoretech/mattermost-timeline/commit/03a8683e5d11ca3d63d5c9f72ba17d38b2cb2243))
+* update dependency vite to v8.4.4 ([#326](https://github.com/icoretech/mattermost-timeline/issues/326)) ([224170b](https://github.com/icoretech/mattermost-timeline/commit/224170ba503c547eaac76b80d19a03b397a38f3f))
+* update googleapis/release-please-action action to v5.0.3 ([#325](https://github.com/icoretech/mattermost-timeline/issues/325)) ([4d11a3f](https://github.com/icoretech/mattermost-timeline/commit/4d11a3fa6f69424e58ac6baab2d30ca6c9792172))
+
 ## [3.1.0](https://github.com/icoretech/mattermost-timeline/compare/v3.0.0...v3.1.0) (2026-12-11)
 
 
