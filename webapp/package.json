@@ -17,7 +17,7 @@
     "mattermost-redux": "11.9.0"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.12",
     "@formatjs/icu-messageformat-parser": "3.5.23",
     "@mattermost/client": "11.9.0",
     "@mattermost/types": "11.9.0",
@@ -34,7 +34,7 @@
     "react-redux": "9.3.2",
     "redux": "5.0.1",
     "sass-embedded": "1.109.0",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vite": "8.4.6",
     "vite-plugin-css-injected-by-js": "5.0.3",
     "vitest": "5.1.2"
