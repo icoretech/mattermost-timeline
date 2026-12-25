@@ -1,5 +1,32 @@
 # Changelog
 
+## [3.1.1](https://github.com/icoretech/mattermost-timeline/compare/v3.1.0...v3.1.1) (2026-12-25)
+
+
+### Dependencies
+
+* update dependency @types/react to v19.3.4 ([#324](https://github.com/icoretech/mattermost-timeline/issues/324)) ([c42b0b5](https://github.com/icoretech/mattermost-timeline/commit/c42b0b59843cfe6c0bf111deeee30187956f3e94))
+* update dependency @vitejs/plugin-react to v6.4.0 ([#340](https://github.com/icoretech/mattermost-timeline/issues/340)) ([59eafce](https://github.com/icoretech/mattermost-timeline/commit/59eafced448a1798872ac67e3b4fd1ece0521939))
+* update dependency jsdom to v31.3.0 ([#323](https://github.com/icoretech/mattermost-timeline/issues/323)) ([103b43a](https://github.com/icoretech/mattermost-timeline/commit/103b43ae0ac89d112626e504f04cc3a931616dcd))
+* update dependency lucide-react to v1.91.0 ([#319](https://github.com/icoretech/mattermost-timeline/issues/319)) ([9958b0b](https://github.com/icoretech/mattermost-timeline/commit/9958b0b831b50451f551317485d657fcf387e418))
+* update dependency lucide-react to v1.92.0 ([#327](https://github.com/icoretech/mattermost-timeline/issues/327)) ([489498c](https://github.com/icoretech/mattermost-timeline/commit/489498c970f5ae2778830399f27b39dbcb1d46c7))
+* update dependency lucide-react to v1.93.0 ([#329](https://github.com/icoretech/mattermost-timeline/issues/329)) ([386da5f](https://github.com/icoretech/mattermost-timeline/commit/386da5fede537c115807c850dd616ea8e2c1fe5d))
+* update dependency lucide-react to v1.94.0 ([#334](https://github.com/icoretech/mattermost-timeline/issues/334)) ([ee4d90b](https://github.com/icoretech/mattermost-timeline/commit/ee4d90b3c541767d3d0dc491e6604d19b27b29c9))
+* update dependency lucide-react to v1.95.0 ([#339](https://github.com/icoretech/mattermost-timeline/issues/339)) ([0817750](https://github.com/icoretech/mattermost-timeline/commit/08177506cb27bc1585d6366ec16d8fc98feb4b56))
+* update dependency lucide-react to v1.96.0 ([#341](https://github.com/icoretech/mattermost-timeline/issues/341)) ([3c46c10](https://github.com/icoretech/mattermost-timeline/commit/3c46c10c83af19d23c3693cbc426ac6904059642))
+* update dependency node to v26.15.1 ([#330](https://github.com/icoretech/mattermost-timeline/issues/330)) ([6330b04](https://github.com/icoretech/mattermost-timeline/commit/6330b0464bae0d17aa71c83a70636ed3ba5178a5))
+* update dependency puppeteer-core to v26.2.0 ([#328](https://github.com/icoretech/mattermost-timeline/issues/328)) ([d9a1a98](https://github.com/icoretech/mattermost-timeline/commit/d9a1a9867609ad11ad9a48feb11753a85c3939eb))
+* update dependency puppeteer-core to v26.3.0 ([#335](https://github.com/icoretech/mattermost-timeline/issues/335)) ([ebe85b4](https://github.com/icoretech/mattermost-timeline/commit/ebe85b485ef7f432da5c2607c807c86223813908))
+* update dependency react-intl to v12.2.4 ([#331](https://github.com/icoretech/mattermost-timeline/issues/331)) ([119005c](https://github.com/icoretech/mattermost-timeline/commit/119005c670ba6daf169b0cf3073c32a5c08e4e56))
+* update dependency react-redux to v9.3.2 ([#332](https://github.com/icoretech/mattermost-timeline/issues/332)) ([dcc0a96](https://github.com/icoretech/mattermost-timeline/commit/dcc0a96bed024f383f79da360be66871a151b5dc))
+* update dependency react-redux to v9.3.3 ([#343](https://github.com/icoretech/mattermost-timeline/issues/343)) ([e733adf](https://github.com/icoretech/mattermost-timeline/commit/e733adf7fad5c815d74ac99c3a615e46f879c12e))
+* update dependency vite to v8.4.3 ([#313](https://github.com/icoretech/mattermost-timeline/issues/313)) ([03a8683](https://github.com/icoretech/mattermost-timeline/commit/03a8683e5d11ca3d63d5c9f72ba17d38b2cb2243))
+* update dependency vite to v8.4.4 ([#326](https://github.com/icoretech/mattermost-timeline/issues/326)) ([224170b](https://github.com/icoretech/mattermost-timeline/commit/224170ba503c547eaac76b80d19a03b397a38f3f))
+* update dependency vite to v8.4.5 ([#338](https://github.com/icoretech/mattermost-timeline/issues/338)) ([fea366c](https://github.com/icoretech/mattermost-timeline/commit/fea366cf9af2d16873c3c8bed108deb80bb67fa7))
+* update dependency vite to v8.4.6 ([#342](https://github.com/icoretech/mattermost-timeline/issues/342)) ([60ea066](https://github.com/icoretech/mattermost-timeline/commit/60ea0666dd6c8eb9bece6f488ce5c4e5b0740cbc))
+* update googleapis/release-please-action action to v5.0.3 ([#325](https://github.com/icoretech/mattermost-timeline/issues/325)) ([4d11a3f](https://github.com/icoretech/mattermost-timeline/commit/4d11a3fa6f69424e58ac6baab2d30ca6c9792172))
+* update googleapis/release-please-action action to v5.0.4 ([#333](https://github.com/icoretech/mattermost-timeline/issues/333)) ([5514b07](https://github.com/icoretech/mattermost-timeline/commit/5514b07bdcc8aed7d7b0a9a565656a89cb6feec5))
+
 ## [3.1.0](https://github.com/icoretech/mattermost-timeline/compare/v3.0.0...v3.1.0) (2026-12-11)
 
 
